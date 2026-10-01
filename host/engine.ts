@@ -8,6 +8,7 @@ import {
   type HostStatus,
   type LeagueObservation,
 } from "../shared/protocol";
+import { practiceLobby } from "./lobby-policy";
 import type { LeagueAdapter } from "./adapters/types";
 // Numeric UUID fragments can be rejected by League's lobby-name validation.
 // Keep a deterministic request suffix using letters, separate from the secret password.
@@ -52,7 +53,7 @@ export class HostEngine {
     private now = Date.now,
   ) {
     this.sessions = journal?.sessions ?? [];
-    this.available = journal?.available ?? adapter.mode === "demo";
+    this.available = journal?.available ?? true;
     this.recoveryRequired = journal?.recoveryRequired ?? false;
     const session = this.current();
     if (session && !terminal(session.phase)) {
@@ -155,6 +156,11 @@ export class HostEngine {
           "DEMO_ONLY",
           "Vex is the only supported live opponent.",
         );
+      if (this.adapter.mode === "live" && request.setup.lane !== "Mid")
+        throw new ProtocolError(
+          "MID_ONLY",
+          "Live Vex practice currently supports Mid lane. Choose Mid.",
+        );
       if (
         this.adapter.mode === "live" &&
         !/^[^#]+#[^#]+$/.test(request.playerRiotId)
@@ -200,13 +206,14 @@ export class HostEngine {
   command(
     id: string,
     kind:
+      | "lane"
       | "ready"
       | "cancel"
       | "host_ready"
       | "private_lobby"
       | "demo_join"
       | "demo_finish",
-    command: Command,
+    command: Command & { lane?: Session["setup"]["lane"] },
     operator = false,
   ) {
     return this.run(async () => {
@@ -291,7 +298,22 @@ export class HostEngine {
             "NOT_VERIFIED",
             "Participants must be verified before readiness.",
           );
-        if (kind === "ready") {
+        if (kind === "lane") {
+          if (
+            command.lane !== s.setup.lane ||
+            (this.adapter.mode === "live" && command.lane !== "Mid")
+          )
+            throw new ProtocolError(
+              "LANE_REQUIRED",
+              "Choose Mid lane for this practice session.",
+            );
+          s.confirmedLane = command.lane;
+        } else if (kind === "ready") {
+          if (this.adapter.mode === "live" && s.confirmedLane !== "Mid")
+            throw new ProtocolError(
+              "LANE_REQUIRED",
+              "Choose Mid lane before confirming readiness.",
+            );
           s.playerReady = true;
           this.playerSeen = this.now();
         } else s.hostReady = true;
@@ -301,7 +323,7 @@ export class HostEngine {
             s,
             "starting",
             this.adapter.mode === "live"
-              ? "Readiness confirmed. Start champion select in the Mac League client."
+              ? "Mid lane and readiness confirmed. Starting private champion select."
               : "Readiness confirmed. Starting demo champion select.",
           );
       }
@@ -313,6 +335,21 @@ export class HostEngine {
   operatorAvailability(ready: boolean) {
     return this.run(() => {
       this.available = ready;
+      const s = this.current();
+      if (
+        !ready &&
+        s &&
+        ["awaiting_ready", "starting"].includes(s.phase) &&
+        !s.startIssued
+      ) {
+        s.hostReady = false;
+        s.playerReady = false;
+        this.change(
+          s,
+          "awaiting_ready",
+          "Host paused. Confirm readiness again after it resumes.",
+        );
+      }
       this.persist();
       return this.status();
     });
@@ -382,6 +419,7 @@ export class HostEngine {
                 : undefined;
       if (limit && this.now() - s.updatedAt >= limit) {
         this.recoveryRequired = s.startIssued;
+        s.errorCode = "SESSION_TIMEOUT";
         s.error = "Session timed out. Inspect League before requesting again.";
         this.change(s, "failed", s.error);
         return this.status();
@@ -426,6 +464,17 @@ export class HostEngine {
       }
       if (
         s.phase === "awaiting_ready" &&
+        s.verified &&
+        this.available &&
+        !this.recoveryRequired &&
+        !s.hostReady
+      ) {
+        s.hostReady = true;
+        s.revision++;
+        this.persist();
+      }
+      if (
+        s.phase === "awaiting_ready" &&
         this.now() - s.updatedAt >=
           (this.adapter.mode === "demo" ? 15000 : 120000)
       ) {
@@ -462,6 +511,8 @@ export class HostEngine {
             error instanceof ProtocolError
               ? error.message
               : "Lobby preparation failed.";
+          s.errorCode =
+            error instanceof ProtocolError ? error.code : "INTERNAL_ERROR";
           this.change(s, "failed", s.error);
         }
       } else if (
@@ -488,6 +539,7 @@ export class HostEngine {
           lobby.name !== s.lobby.name ||
           !lobby.custom ||
           lobby.mapId !== 11 ||
+          (this.adapter.mode === "live" && !practiceLobby(lobby)) ||
           !s.privateConfirmed
         ) {
           if (s.phase !== "preparing_lobby") {
@@ -525,7 +577,11 @@ export class HostEngine {
             this.change(s, "failed", s.error);
           } else {
             s.verified = true;
-            s.hostReady = this.adapter.mode === "demo";
+            s.hostReady =
+              this.available &&
+              this.observation.connected &&
+              this.observation.vexAvailable &&
+              !this.recoveryRequired;
             this.change(
               s,
               "awaiting_ready",
@@ -536,6 +592,7 @@ export class HostEngine {
           s.playerReady = false;
           s.hostReady = false;
           s.verified = false;
+          s.confirmedLane = undefined;
           this.change(
             s,
             "verifying_lobby",
@@ -553,6 +610,12 @@ export class HostEngine {
             lobby.name !== s.lobby.name ||
             !lobby.custom ||
             lobby.mapId !== 11 ||
+            (this.adapter.mode === "live" &&
+              (!practiceLobby(lobby) ||
+                s.confirmedLane !== "Mid" ||
+                !s.hostReady ||
+                !this.available ||
+                this.observation.phase !== "Lobby")) ||
             !this.verify(s, lobby.participants))
         ) {
           s.error = "Lobby changed before start.";
@@ -564,10 +627,16 @@ export class HostEngine {
           this.persist(); // Commit before the side effect. Never retry an uncertain start.
           try {
             await this.adapter.start(s);
-          } catch {
+          } catch (error) {
             this.recoveryRequired = true;
+            s.errorCode =
+              error instanceof ProtocolError
+                ? error.code
+                : "LOBBY_START_UNCERTAIN";
             s.error =
-              "Start outcome unknown. Inspect the Mac client before retrying.";
+              error instanceof ProtocolError
+                ? error.message
+                : "Start outcome unknown. Inspect the Mac client before retrying.";
             this.change(s, "failed", s.error);
           }
         } else if (this.observation.phase === "ChampSelect")

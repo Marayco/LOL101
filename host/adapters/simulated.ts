@@ -83,6 +83,12 @@ export class SimulatedLeagueAdapter implements LeagueAdapter {
               name: session.lobby.name,
               custom: true,
               mapId: 11,
+              configuration: {
+                queueId: 3100,
+                gameMode: "CLASSIC",
+                teamSize: 1,
+                spectatorPolicy: "LobbyAllowed",
+              },
               participants,
             },
           }

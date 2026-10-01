@@ -9,7 +9,15 @@ export function ConnectionStrip({ state }: { state: PracticeState }) {
     ["Host", c.reachable],
     ["League", c.reachable && h?.league.connected],
     ["Vex", c.reachable && h?.league.vexAvailable],
-    ["Host ready", c.reachable && h?.ready],
+    [
+      "Host ready",
+      c.reachable &&
+        (h?.ready ||
+          (h?.session?.hostReady &&
+            h.available &&
+            !h.recoveryRequired &&
+            h.league.connected)),
+    ],
   ] as const;
   return (
     <div className="host-status-strip" aria-label="Host connection status">
@@ -147,23 +155,6 @@ export function HostRoom({
 }) {
   const h = state.connection.host,
     s = h?.session;
-  const [copy, setCopy] = useState("");
-  const copyPairing = async () => {
-    try {
-      if (window.botHost101) await window.botHost101.copyPairing();
-      else {
-        const response = await fetch("/api/pairing-code", {
-          headers: { "X-101-Client": "protocol-v1" },
-        });
-        if (!response.ok) throw new Error("Pairing unavailable.");
-        const value = await response.json();
-        await navigator.clipboard.writeText(value.code);
-      }
-      setCopy("Copied. Paste once in Windows → Connection.");
-    } catch {
-      setCopy("Could not copy. Use npm run host:pair on this Mac.");
-    }
-  };
   return (
     <section className="host-room config-body">
       <div className="section-heading">
@@ -180,9 +171,6 @@ export function HostRoom({
         {h?.playerConnected ? "Player app connected" : "Waiting for Player app"}
       </p>
       <div className="host-actions">
-        <button className="secondary" onClick={() => void copyPairing()}>
-          Copy Windows pairing code
-        </button>
         <button
           className="secondary"
           disabled={
@@ -190,7 +178,7 @@ export function HostRoom({
           }
           onClick={() => void controller.setAvailable(!h?.available)}
         >
-          {h?.available ? "Pause requests" : "Accept requests"}
+          {h?.available ? "Pause host" : "Resume host"}
         </button>
         {h?.mode === "demo" && (
           <button
@@ -211,22 +199,37 @@ export function HostRoom({
           </button>
         )}
       </div>
-      {copy && (
-        <p className="manual-steps" role="status">
-          {copy}
-        </p>
-      )}
-      {h?.mode === "live" && (
-        <p className="manual-steps">
-          Champion picks and start are manual. Vex combat AI is not implemented.
-        </p>
-      )}
+      <dl className="lobby-details">
+        <div>
+          <dt>League state</dt>
+          <dd>{h?.league.phase ?? "Disconnected"}</dd>
+        </div>
+        <div>
+          <dt>Capacity</dt>
+          <dd>1 session</dd>
+        </div>
+        <div>
+          <dt>Host acceptance</dt>
+          <dd>Automatic</dd>
+        </div>
+        <div>
+          <dt>Vex controller</dt>
+          <dd>
+            {h?.mode === "demo" ? "Simulated" : "Combat AI not connected"}
+          </dd>
+        </div>
+      </dl>
       {s && (
         <div className="host-session">
           <h3>
             {s.setup.player} vs. {s.setup.opponent}
           </h3>
-          <p className="host-phase">{s.phase.replaceAll("_", " ")}</p>
+          <p className="host-phase">
+            {["completed", "canceled", "failed"].includes(s.phase)
+              ? "Last session · "
+              : ""}
+            {s.phase.replaceAll("_", " ")}
+          </p>
           <p>{s.error ?? s.message}</p>
           <dl className="lobby-details">
             <div>
@@ -234,8 +237,11 @@ export function HostRoom({
               <dd>{s.lobby.name}</dd>
             </div>
             <div>
-              <dt>Password</dt>
-              <dd>{s.lobby.password}</dd>
+              <dt>Lane</dt>
+              <dd>
+                {s.setup.lane}
+                {s.confirmedLane ? " · Player confirmed" : " · Awaiting player"}
+              </dd>
             </div>
             <div>
               <dt>Expected player</dt>
@@ -243,22 +249,16 @@ export function HostRoom({
             </div>
           </dl>
           {s.phase === "awaiting_ready" && (
-            <button
-              className="primary"
-              disabled={s.hostReady || state.pending}
-              onClick={() => void controller.hostReady()}
-            >
-              {s.hostReady ? "Host ready" : "Confirm host ready"}
-            </button>
-          )}
-          {s.phase === "starting" && h?.mode === "live" && (
-            <p className="notice">
-              Both ready. Start champion select manually in the Mac League
-              client. Select Vex there; the Windows player selects{" "}
-              {s.setup.player}.
+            <p className="manual-steps">
+              Waiting for the player to choose Mid and confirm readiness.
             </p>
           )}
-          {s.participants.map((p) => (
+          {s.phase === "champion_select" && h?.mode === "live" && (
+            <p className="notice">
+              Select Vex in League. Champion picks remain manual.
+            </p>
+          )}
+          {(h?.league.lobby?.participants ?? s.participants).map((p) => (
             <p key={p.id} className="participant">
               {p.riotId}
               <span>

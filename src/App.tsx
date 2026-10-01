@@ -361,12 +361,13 @@ export default function App() {
   const busy = state.pending || !connection.reachable;
   const canRequest =
     connection.host?.ready &&
-    (mode === "demo" || setup.opponent === "Vex") &&
+    (mode === "demo" || (setup.opponent === "Vex" && setup.lane === "Mid")) &&
     (mode === "demo" ||
       (connection.playerAccount
         ? connection.playerAccount.phase === "ready"
         : Boolean(state.playerRiotId.trim())));
   const back = () => {
+    if (operator) return;
     if (session && !terminal(session.phase)) setStop(true);
     else void controller.back();
   };
@@ -482,7 +483,12 @@ export default function App() {
                           }
                         >
                           {lanes.map((lane) => (
-                            <option key={lane}>{lane}</option>
+                            <option
+                              key={lane}
+                              disabled={mode === "live" && lane !== "Mid"}
+                            >
+                              {lane}
+                            </option>
                           ))}
                         </select>
                         <ChevronDown size={16} />
@@ -758,12 +764,31 @@ export default function App() {
                         </div>
                         {session?.phase === "awaiting_ready" ? (
                           <>
+                            {mode === "live" && (
+                              <button
+                                className="secondary full"
+                                disabled={
+                                  busy || session.confirmedLane === "Mid"
+                                }
+                                onClick={() => void controller.confirmLane()}
+                              >
+                                {session.confirmedLane === "Mid"
+                                  ? "Mid lane chosen"
+                                  : "Choose Mid lane"}
+                                <Check size={16} />
+                              </button>
+                            )}
                             <div className="ready-count">
                               <span>{state.readyRemaining}s</span> to confirm
                             </div>
                             <button
                               className="primary full"
-                              disabled={busy || session.playerReady}
+                              disabled={
+                                busy ||
+                                session.playerReady ||
+                                (mode === "live" &&
+                                  session.confirmedLane !== "Mid")
+                              }
                               onClick={() => void controller.accept()}
                             >
                               {session.playerReady
@@ -783,7 +808,7 @@ export default function App() {
                         <p>
                           {mode === "demo"
                             ? "Simulating champion select."
-                            : `Select ${setup.player} in the Windows League client. The Mac account selects Vex.`}
+                            : `Select ${setup.player} and play ${setup.lane} lane. Vex is your opponent.`}
                         </p>
                       </>
                     )}
@@ -977,9 +1002,10 @@ export default function App() {
                 <h3>Bot Host · Mac</h3>
                 <p>
                   Run the host service and a separate League account with Vex
-                  available. 101 creates the private lobby automatically.
-                  Confirm host readiness after the player joins. Champion picks
-                  and starting remain manual.
+                  available. 101 creates the private lobby automatically. Host
+                  readiness is automatic after lobby verification. Choose Mid
+                  and confirm readiness on Windows; 101 starts private champion
+                  select. Champion picks remain manual.
                 </p>
               </div>
             </div>

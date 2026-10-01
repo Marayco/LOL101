@@ -49,6 +49,9 @@ export type SessionRequest = z.infer<typeof sessionRequestSchema>;
 export const commandSchema = z
   .object({ commandId: z.uuid(), revision: z.number().int().nonnegative() })
   .strict();
+export const laneCommandSchema = commandSchema
+  .extend({ lane: laneSchema })
+  .strict();
 export type Command = z.infer<typeof commandSchema>;
 export type SessionPhase =
   | "requested"
@@ -85,6 +88,7 @@ export interface Session {
   elapsed: number;
   lobby: { name: string; password: string; partyId?: string };
   participants: Participant[];
+  confirmedLane?: Setup["lane"];
   playerReady: boolean;
   hostReady: boolean;
   privateConfirmed: boolean;
@@ -92,6 +96,7 @@ export interface Session {
   startIssued: boolean;
   message: string;
   error?: string;
+  errorCode?: string;
   commandIds: string[];
 }
 export interface LeagueObservation {
@@ -112,6 +117,12 @@ export interface LeagueObservation {
     partyId?: string;
     custom: boolean;
     mapId: number;
+    configuration?: {
+      queueId: number;
+      gameMode: string;
+      teamSize: number;
+      spectatorPolicy: string;
+    };
     participants: Participant[];
   };
   selectedChampions?: Participant[];

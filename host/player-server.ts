@@ -48,6 +48,8 @@ export async function createPlayerServer(
     : undefined;
   let openingLeague: Promise<void> | undefined;
   let accountGeneration = 0;
+  let inspectedAccount: string | undefined;
+  let inspectingPlayer = false;
   let checkingAccount = false,
     nextAccountCheck = 0;
   const checkAccount = async () => {
@@ -64,6 +66,24 @@ export async function createPlayerServer(
     nextAccountCheck = Date.now() + 3000;
     try {
       const account = await options.playerLeague.account();
+      if (
+        account.phase === "ready" &&
+        account.riotId !== inspectedAccount &&
+        options.playerLeague.inspect &&
+        !inspectingPlayer
+      ) {
+        inspectingPlayer = true;
+        void options.playerLeague
+          .inspect()
+          .then((capabilities) => {
+            record({ event: "player_capabilities", ...capabilities });
+            inspectedAccount = account.riotId;
+          })
+          .catch(() => {})
+          .finally(() => {
+            inspectingPlayer = false;
+          });
+      }
       if (
         !openingLeague &&
         generation === accountGeneration &&
@@ -89,6 +109,7 @@ export async function createPlayerServer(
   let restarting = false;
   let lastConnection: string | undefined;
   let lastSession: string | undefined;
+  let lastPlayerState: string | undefined;
   const record = (event: DiagnosticEvent) => {
     try {
       options.onDiagnostic?.(event);
@@ -119,11 +140,35 @@ export async function createPlayerServer(
       lastConnection = connectionKey;
     }
     const session = status.host?.session;
-    const sessionKey = session ? `${session.id}:${session.phase}` : undefined;
+    const localLeague = {
+      accountPhase: status.playerAccount?.phase,
+      joinPhase: status.playerLeague?.phase,
+    };
+    const localKey = JSON.stringify(localLeague);
+    if (
+      localKey !== lastPlayerState &&
+      (localLeague.accountPhase || localLeague.joinPhase)
+    )
+      record({ event: "player_league", ...localLeague });
+    lastPlayerState = localKey;
+    const sessionKey = session
+      ? `${session.id}:${session.phase}:${session.confirmedLane}:${session.hostReady}:${session.playerReady}`
+      : undefined;
     if (session && sessionKey !== lastSession)
       record({
-        event: session.phase === "failed" ? "session_failed" : "session_phase",
+        event:
+          session.phase === "failed" && lastSession
+            ? "session_failed"
+            : "session_phase",
         phase: session.phase,
+        historical:
+          !lastSession &&
+          ["completed", "canceled", "failed"].includes(session.phase),
+        botReady: session.hostReady,
+        laneConfirmed: session.confirmedLane === "Mid",
+        ...(session.errorCode
+          ? diagnosticError({ code: session.errorCode })
+          : {}),
         ...data,
       });
     lastSession = sessionKey;
@@ -541,7 +586,7 @@ export async function createPlayerServer(
             );
           if (
             req.method !== "POST" ||
-            !/^\/(v1\/sessions(?:\/[a-f0-9-]{36}\/(ready|cancel|demo_join|demo_finish))?|operator\/(availability|recovery|demo\/connection|sessions\/[a-f0-9-]{36}\/(host_ready|private_lobby)))$/.test(
+            !/^\/(v1\/sessions(?:\/[a-f0-9-]{36}\/(lane|ready|cancel|demo_join|demo_finish))?|operator\/(availability|recovery|demo\/connection|sessions\/[a-f0-9-]{36}\/(host_ready|private_lobby)))$/.test(
               route,
             )
           )

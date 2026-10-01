@@ -8,6 +8,7 @@ import { safeEqual, localAddress } from "./security";
 import { json, body, failure } from "./http";
 import {
   commandSchema,
+  laneCommandSchema,
   sessionRequestSchema,
   ProtocolError,
 } from "../shared/protocol";
@@ -91,7 +92,7 @@ export async function createHost(
             return;
           }
           const match = path.match(
-            /^\/(v1|operator)\/sessions\/([a-f0-9-]{36})\/(ready|cancel|host_ready|private_lobby|demo_join|demo_finish)$/,
+            /^\/(v1|operator)\/sessions\/([a-f0-9-]{36})\/(lane|ready|cancel|host_ready|private_lobby|demo_join|demo_finish)$/,
           );
           if (req.method === "POST" && match) {
             if (
@@ -108,7 +109,9 @@ export async function createHost(
               await engine.command(
                 match[2],
                 match[3] as Parameters<HostEngine["command"]>[1],
-                commandSchema.parse(await body(req)),
+                (match[3] === "lane" ? laneCommandSchema : commandSchema).parse(
+                  await body(req),
+                ),
                 operator,
               ),
             );

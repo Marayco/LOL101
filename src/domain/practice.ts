@@ -217,7 +217,11 @@ export class PracticeController {
     };
     await this.execute("/v1/sessions", this.request);
   };
-  private command = async (kind: string, operator = false) => {
+  private command = async (
+    kind: string,
+    operator = false,
+    lane?: PracticeSetup["lane"],
+  ) => {
     const session = this.state.session;
     if (!session) return;
     const key = session.id + ":" + kind;
@@ -228,7 +232,7 @@ export class PracticeController {
     this.commands.set(key, command);
     const outcome = await this.execute(
       `/${operator ? "operator" : "v1"}/sessions/${session.id}/${kind}`,
-      command,
+      lane ? { ...command, lane } : command,
     );
     // A retry retains its identity until the outcome is observed. New readiness after a changed lobby gets a new command.
     if (outcome === true || outcome instanceof ProtocolError) {
@@ -237,6 +241,8 @@ export class PracticeController {
     }
   };
   openLeague = () => this.execute("/player/open-league", {});
+  confirmLane = () =>
+    this.command("lane", false, this.state.session?.setup.lane);
   accept = () => this.command("ready");
   join = () =>
     this.state.connection.host?.mode === "live"

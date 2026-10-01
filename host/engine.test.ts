@@ -226,7 +226,7 @@ it("times out an uncompleted start without retrying", async () => {
   expect(engine.status().recoveryRequired).toBe(true);
   expect(adapter.startCount).toBe(1);
 });
-it("blocks unsupported live opponents and requires both live readiness confirmations", async () => {
+it("blocks unsupported live opponents and automatically readies the host after explicit Mid selection", async () => {
   const simObserve = adapter.observe.bind(adapter);
   const live = {
     mode: "live" as const,
@@ -258,9 +258,19 @@ it("blocks unsupported live opponents and requires both live readiness confirmat
   adapter.demoJoin();
   await engine.tick();
   await engine.tick();
+  expect(current().hostReady).toBe(true);
+  await expect(
+    engine.command(current().id, "ready", cmd(current())),
+  ).rejects.toMatchObject({ code: "LANE_REQUIRED" });
+  await expect(
+    engine.command(current().id, "lane", { ...cmd(current()), lane: "Top" }),
+  ).rejects.toMatchObject({ code: "LANE_REQUIRED" });
+  await engine.command(current().id, "lane", {
+    ...cmd(current()),
+    lane: "Mid",
+  });
   await engine.command(current().id, "ready", cmd(current()));
-  expect(current().phase).toBe("awaiting_ready");
-  await engine.command(current().id, "host_ready", cmd(current()), true);
+  expect(current().phase).toBe("starting");
   await engine.tick();
   expect(adapter.startCount).toBe(1);
 });
