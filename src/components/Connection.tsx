@@ -218,8 +218,7 @@ export function HostRoom({
       )}
       {h?.mode === "live" && (
         <p className="manual-steps">
-          Lobby creation, champion picks and start are manual. Client status is
-          observed; Vex combat AI is not implemented.
+          Champion picks and start are manual. Vex combat AI is not implemented.
         </p>
       )}
       {s && (
@@ -243,20 +242,6 @@ export function HostRoom({
               <dd>{s.playerRiotId}</dd>
             </div>
           </dl>
-          {s.phase === "preparing_lobby" && h?.mode === "live" && (
-            <>
-              <p>
-                In League: create a password-protected custom game on Summoner’s
-                Rift with the name and password above.
-              </p>
-              <button
-                className="primary"
-                onClick={() => void controller.privateLobby()}
-              >
-                Private lobby prepared
-              </button>
-            </>
-          )}
           {s.phase === "awaiting_ready" && (
             <button
               className="primary"

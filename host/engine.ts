@@ -432,13 +432,25 @@ export class HostEngine {
           s,
           "preparing_lobby",
           this.adapter.mode === "live"
-            ? "Create the private lobby on the Mac using the displayed name and password."
+            ? "Creating the private Summoner’s Rift lobby on the Mac."
             : "Preparing simulated private lobby.",
         );
         try {
-          await this.adapter.prepare(s);
-        } catch {
-          s.error = "Lobby preparation failed.";
+          const prepared = await this.adapter.prepare(s);
+          if (prepared?.privateConfirmed === true) {
+            s.privateConfirmed = true;
+            this.persist();
+          }
+        } catch (error) {
+          if (
+            error instanceof ProtocolError &&
+            error.code === "LOBBY_CREATE_UNCERTAIN"
+          )
+            this.recoveryRequired = true;
+          s.error =
+            error instanceof ProtocolError
+              ? error.message
+              : "Lobby preparation failed.";
           this.change(s, "failed", s.error);
         }
       } else if (

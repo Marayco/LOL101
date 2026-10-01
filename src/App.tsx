@@ -908,9 +908,9 @@ export default function App() {
                 <h3>Bot Host · Mac</h3>
                 <p>
                   Run the host service and a separate League account with Vex
-                  available. Prepare the private lobby and confirm host
-                  readiness. Lobby creation, champion picks and starting are
-                  manual in this pass.
+                  available. 101 creates the private lobby automatically.
+                  Confirm host readiness after the player joins. Champion picks
+                  and starting remain manual.
                 </p>
               </div>
             </div>
