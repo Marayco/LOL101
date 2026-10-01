@@ -217,11 +217,13 @@ test("lane and all rank choices share one setup, persist and load local artwork"
     page.getByRole("button", { name: "Select Lux", exact: true }),
   ).toContainText("Demo only");
   for (const img of await page.locator("img").all())
-    expect(
-      await img.evaluate(
-        (el: HTMLImageElement) => el.complete && el.naturalWidth > 0,
-      ),
-    ).toBe(true);
+    await expect
+      .poll(() =>
+        img.evaluate(
+          (el: HTMLImageElement) => el.complete && el.naturalWidth > 0,
+        ),
+      )
+      .toBe(true);
   await page.keyboard.press("Escape");
   await page.screenshot({
     path: "test-results/desktop-setup.png",
