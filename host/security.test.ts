@@ -624,3 +624,75 @@ it("serializes local joins, rejects renderer targets and keeps cancellation avai
     await new Promise<void>((r) => gateway.server.close(() => r()));
   }
 });
+it("opens League once without pairing and forwards only the detected local account for live sessions", async () => {
+  const security = await import("./security");
+  const { createPlayerServer } = await import("./player-server");
+  const forwarded: any[] = [];
+  const remote = vi
+    .spyOn(security, "remoteCall")
+    .mockImplementation(async (_pair, path, _method, value) => {
+      if (path === "/v1/status") return { mode: "live" };
+      if (path === "/v1/sessions") {
+        forwarded.push(value);
+        return value;
+      }
+      return {};
+    });
+  let finish!: () => void;
+  const account = vi.fn(async () => ({
+    phase: "ready" as const,
+    riotId: "Actual#NA1",
+  }));
+  const open = vi.fn(async () => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return { phase: "ready" as const, riotId: "Actual#NA1" };
+  });
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: join(root, "account"),
+    playerLeague: { account, open, join: vi.fn() },
+  });
+  const url = `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}`;
+  const headers = {
+    "X-101-Client": "protocol-v1",
+    "Content-Type": "application/json",
+  };
+  const post = (path: string, value: unknown) =>
+    fetch(url + path, { method: "POST", headers, body: JSON.stringify(value) });
+  try {
+    const clicks = await Promise.all([
+      post("/api/player/open-league", {}),
+      post("/api/player/open-league", {}),
+    ]);
+    expect(clicks.map((r) => r.status)).toEqual([202, 202]);
+    expect(open).toHaveBeenCalledOnce();
+    expect(await gateway.canRestart()).toBe(false);
+    finish();
+    await post("/api/pair", {
+      code:
+        "101pair-" + Buffer.from(JSON.stringify(pair)).toString("base64url"),
+    });
+    const request = {
+      requestId: crypto.randomUUID(),
+      setup: { lane: "Mid", player: "Yasuo", opponent: "Vex", rank: "Silver" },
+      playerRiotId: "Wrong#123",
+    };
+    expect((await post("/api/v1/sessions", request)).status).toBe(200);
+    expect(forwarded[0].playerRiotId).toBe("Actual#NA1");
+    account.mockResolvedValue({ phase: "unavailable" } as never);
+    expect(
+      (
+        await post("/api/v1/sessions", {
+          ...request,
+          requestId: crypto.randomUUID(),
+        })
+      ).status,
+    ).toBe(409);
+    expect(forwarded).toHaveLength(1);
+  } finally {
+    finish?.();
+    remote.mockRestore();
+    await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
+  }
+});

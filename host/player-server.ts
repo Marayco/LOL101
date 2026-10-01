@@ -11,8 +11,10 @@ import { diagnosticError, type DiagnosticEvent } from "../shared/diagnostics";
 import { discoverTrustedHost } from "./discovery";
 import {
   ProtocolError,
+  sessionRequestSchema,
   type ConnectionStatus,
   type HostStatus,
+  type PlayerAccount,
 } from "../shared/protocol";
 /** Loopback-only UI gateway: browser never handles an LCU secret or sends requests to League. */
 export async function createPlayerServer(
@@ -41,6 +43,48 @@ export async function createPlayerServer(
     phase: "idle",
   };
   let joining: Promise<void> | undefined;
+  let playerAccount: PlayerAccount | undefined = options.playerLeague?.account
+    ? { phase: "checking" }
+    : undefined;
+  let openingLeague: Promise<void> | undefined;
+  let accountGeneration = 0;
+  let checkingAccount = false,
+    nextAccountCheck = 0;
+  const checkAccount = async () => {
+    if (
+      !options.playerLeague?.account ||
+      role !== "Player" ||
+      openingLeague ||
+      checkingAccount ||
+      Date.now() < nextAccountCheck
+    )
+      return;
+    const generation = accountGeneration;
+    checkingAccount = true;
+    nextAccountCheck = Date.now() + 3000;
+    try {
+      const account = await options.playerLeague.account();
+      if (
+        !openingLeague &&
+        generation === accountGeneration &&
+        (account.phase === "ready" || playerAccount?.phase !== "error")
+      )
+        playerAccount = account;
+    } catch {
+      if (
+        !openingLeague &&
+        generation === accountGeneration &&
+        playerAccount?.phase !== "error"
+      )
+        playerAccount = {
+          phase: "unavailable",
+          error: "Windows League account is unavailable.",
+        };
+    } finally {
+      checkingAccount = false;
+    }
+  };
+
   let pendingMutations = 0;
   let restarting = false;
   let lastConnection: string | undefined;
@@ -293,7 +337,11 @@ export async function createPlayerServer(
                     ...diagnosticError(error),
                   });
               }
-            if (role === "Player") status.playerLeague = playerLeague;
+            if (role === "Player") {
+              void checkAccount();
+              status.playerLeague = playerLeague;
+              status.playerAccount = playerAccount;
+            }
             observe(status);
             json(res, status);
             return;
@@ -355,6 +403,44 @@ export async function createPlayerServer(
             writePrivate(file, null);
             record({ event: "pairing_changed", paired: false });
             json(res, { paired: false });
+            return;
+          }
+          if (req.method === "POST" && path === "/api/player/open-league") {
+            z.object({})
+              .strict()
+              .parse(await body(req));
+            if (role !== "Player" || !options.playerLeague?.open)
+              throw new ProtocolError(
+                "WINDOWS_REQUIRED",
+                "Open League from the Windows Player app.",
+              );
+            if (!openingLeague) {
+              accountGeneration++;
+              playerAccount = { phase: "opening" };
+              openingLeague = options.playerLeague
+                .open()
+                .then((account) => {
+                  playerAccount = account;
+                })
+                .catch((error) => {
+                  playerAccount = {
+                    phase: "error",
+                    error:
+                      error instanceof ProtocolError
+                        ? error.message
+                        : "League could not open. Check Riot Client.",
+                  };
+                  record({
+                    event: "request_failed",
+                    operation: "other",
+                    ...diagnosticError(error),
+                  });
+                })
+                .finally(() => {
+                  openingLeague = undefined;
+                });
+            }
+            json(res, playerAccount, 202);
             return;
           }
           if (!pairing)
@@ -464,7 +550,22 @@ export async function createPlayerServer(
               "Operation not supported.",
               404,
             );
-          json(res, await remoteCall(pairing, route, "POST", await body(req)));
+          let payload = await body(req);
+          if (route === "/v1/sessions" && options.playerLeague?.account) {
+            const host = await remoteCall<HostStatus>(pairing, "/v1/status");
+            if (host.mode === "live") {
+              const request = sessionRequestSchema.parse(payload);
+              const account = await options.playerLeague.account();
+              playerAccount = account;
+              if (account.phase !== "ready" || !account.riotId)
+                throw new ProtocolError(
+                  "PLAYER_LEAGUE_OFFLINE",
+                  "Open League and sign in before requesting a session.",
+                );
+              payload = { ...request, playerRiotId: account.riotId };
+            }
+          }
+          json(res, await remoteCall(pairing, route, "POST", payload));
           return;
         }
         if (req.method !== "GET")
@@ -539,7 +640,8 @@ export async function createPlayerServer(
     // A desktop update may restart only after an authoritative host check.
     // An unreachable paired host is uncertain, rather than safe to restart.
     async canRestart() {
-      if (pendingMutations || joining || restarting) return false;
+      if (pendingMutations || joining || openingLeague || restarting)
+        return false;
       restarting = true;
       if (!pairing) return true;
       try {

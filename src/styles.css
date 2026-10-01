@@ -2488,3 +2488,21 @@ dialog::backdrop {
 .updates-dialog p { margin: 0; line-height: 1.6; }
 .update-policy { color: #a0adb2; font-size: 13px; }
 .update-token { width: 100%; box-sizing: border-box; background: #0b1012; border: 1px solid #344145; border-radius: 8px; color: #f0f4f3; font: inherit; padding: 12px; }
+
+.league-account {
+  margin-top: 20px;
+}
+.league-account > p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #edf0e9;
+}
+.league-account > p svg {
+  color: var(--lime);
+}
+.league-account [role="alert"] {
+  display: block;
+  color: #ffb6a7;
+  font-size: 12px;
+}

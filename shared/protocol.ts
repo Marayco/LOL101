@@ -137,6 +137,11 @@ export interface HostStatus {
   session?: Session;
   revision: number;
 }
+export interface PlayerAccount {
+  phase: "checking" | "opening" | "ready" | "unavailable" | "error";
+  riotId?: string;
+  error?: string;
+}
 export interface ConnectionStatus {
   role: "Player" | "Bot Host";
   paired: boolean;
@@ -145,6 +150,7 @@ export interface ConnectionStatus {
   hostUrl?: string;
   host?: HostStatus;
   error?: string;
+  playerAccount?: PlayerAccount;
   playerLeague?: {
     sessionId?: string;
     phase: "idle" | "opening" | "joining" | "joined" | "error";

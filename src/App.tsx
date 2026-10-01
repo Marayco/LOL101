@@ -362,7 +362,10 @@ export default function App() {
   const canRequest =
     connection.host?.ready &&
     (mode === "demo" || setup.opponent === "Vex") &&
-    Boolean(state.playerRiotId.trim());
+    (mode === "demo" ||
+      (connection.playerAccount
+        ? connection.playerAccount.phase === "ready"
+        : Boolean(state.playerRiotId.trim())));
   const back = () => {
     if (session && !terminal(session.phase)) setStop(true);
     else void controller.back();
@@ -535,19 +538,64 @@ export default function App() {
                         ))}
                       </div>
                       <p className="rank-note">Rank presets are simulated.</p>
-                      <label className="player-id-label" htmlFor="player-id">
-                        Player Riot ID
-                      </label>
-                      <input
-                        className="player-id"
-                        id="player-id"
-                        value={state.playerRiotId}
-                        onChange={(e) =>
-                          controller.updatePlayerId(e.target.value)
-                        }
-                        placeholder="Name#Tag"
-                        spellCheck={false}
-                      />
+                      {mode === "live" &&
+                        (connection.playerAccount ? (
+                          <div className="league-account">
+                            <span className="player-id-label">
+                              League account
+                            </span>
+                            {connection.playerAccount.phase === "ready" ? (
+                              <p>
+                                {connection.playerAccount.riotId}{" "}
+                                <Check size={14} />
+                              </p>
+                            ) : (
+                              <>
+                                <button
+                                  className="secondary full"
+                                  disabled={
+                                    state.pending ||
+                                    ["opening", "checking"].includes(
+                                      connection.playerAccount.phase,
+                                    )
+                                  }
+                                  onClick={() => void controller.openLeague()}
+                                >
+                                  {connection.playerAccount.phase === "opening"
+                                    ? "Opening League…"
+                                    : connection.playerAccount.phase ===
+                                        "checking"
+                                      ? "Checking League…"
+                                      : "Open League"}
+                                </button>
+                                {connection.playerAccount.error && (
+                                  <p role="alert">
+                                    {connection.playerAccount.error}
+                                  </p>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            <label
+                              className="player-id-label"
+                              htmlFor="player-id"
+                            >
+                              Riot ID
+                            </label>
+                            <input
+                              className="player-id"
+                              id="player-id"
+                              value={state.playerRiotId}
+                              onChange={(e) =>
+                                controller.updatePlayerId(e.target.value)
+                              }
+                              placeholder="Name#Tag"
+                              spellCheck={false}
+                            />
+                          </>
+                        ))}
                       <div className="session-summary">
                         <Clock3 size={16} />
                         <span>

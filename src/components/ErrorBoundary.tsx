@@ -33,7 +33,7 @@ export class ErrorBoundary extends Component<
               void window.desktop101!.diagnostics.copy().catch(() => {})
             }
           >
-            Copy local report
+            Copy report
           </button>
         )}
       </main>

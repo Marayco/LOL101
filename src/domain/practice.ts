@@ -109,6 +109,18 @@ export class PracticeController {
         this.set({ connection });
         return;
       }
+      if (
+        connection.host?.mode === "live" &&
+        this.state.phase === "setup" &&
+        connection.playerAccount
+      ) {
+        this.set({ playerRiotId: connection.playerAccount.riotId ?? "" });
+      } else if (
+        connection.host?.mode === "live" &&
+        this.state.playerRiotId === "Player#101"
+      ) {
+        this.set({ playerRiotId: "" });
+      }
       const session = connection.host?.session;
       if (!session || session.id === this.dismissed) {
         this.set({ connection });
@@ -198,7 +210,10 @@ export class PracticeController {
     this.request ??= {
       requestId: crypto.randomUUID(),
       setup: { ...this.state.setup },
-      playerRiotId: this.state.playerRiotId,
+      playerRiotId:
+        this.state.connection.host?.mode === "demo"
+          ? this.state.playerRiotId || "Player#101"
+          : this.state.playerRiotId,
     };
     await this.execute("/v1/sessions", this.request);
   };
@@ -221,6 +236,7 @@ export class PracticeController {
       if (outcome instanceof ProtocolError) await this.refresh();
     }
   };
+  openLeague = () => this.execute("/player/open-league", {});
   accept = () => this.command("ready");
   join = () =>
     this.state.connection.host?.mode === "live"
