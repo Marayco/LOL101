@@ -1,0 +1,154 @@
+import { z } from "zod";
+export const PROTOCOL_VERSION = 1;
+export const laneSchema = z.enum(["Top", "Mid", "Bottom", "Support"]);
+export const rankSchema = z.enum([
+  "Iron",
+  "Bronze",
+  "Silver",
+  "Gold",
+  "Platinum",
+  "Emerald",
+  "Diamond",
+  "Master",
+  "Grandmaster",
+  "Challenger",
+]);
+export const championSchema = z.enum([
+  "Vex",
+  "Irelia",
+  "Darius",
+  "Garen",
+  "Fiora",
+  "Ahri",
+  "Yasuo",
+  "Lux",
+  "Zed",
+  "Caitlyn",
+  "Ashe",
+  "Jinx",
+  "Thresh",
+  "Leona",
+]);
+export const setupSchema = z
+  .object({
+    lane: laneSchema,
+    player: championSchema,
+    opponent: championSchema,
+    rank: rankSchema,
+  })
+  .strict();
+export type Setup = z.infer<typeof setupSchema>;
+export const sessionRequestSchema = z
+  .object({
+    requestId: z.uuid(),
+    setup: setupSchema,
+    playerRiotId: z.string().trim().min(1).max(80),
+  })
+  .strict();
+export type SessionRequest = z.infer<typeof sessionRequestSchema>;
+export const commandSchema = z
+  .object({ commandId: z.uuid(), revision: z.number().int().nonnegative() })
+  .strict();
+export type Command = z.infer<typeof commandSchema>;
+export type SessionPhase =
+  | "requested"
+  | "preparing_lobby"
+  | "waiting_for_player"
+  | "verifying_lobby"
+  | "awaiting_ready"
+  | "starting"
+  | "champion_select"
+  | "loading"
+  | "in_game"
+  | "completed"
+  | "canceled"
+  | "failed";
+export const terminal = (phase: SessionPhase) =>
+  ["completed", "canceled", "failed"].includes(phase);
+export interface Participant {
+  riotId: string;
+  id: string;
+  team: number;
+  champion?: string;
+}
+export interface Session {
+  id: string;
+  requestId: string;
+  setup: Setup;
+  playerRiotId: string;
+  phase: SessionPhase;
+  revision: number;
+  createdAt: number;
+  updatedAt: number;
+  readyRemaining?: number;
+  gameStartedAt?: number;
+  elapsed: number;
+  lobby: { name: string; password: string };
+  participants: Participant[];
+  playerReady: boolean;
+  hostReady: boolean;
+  privateConfirmed: boolean;
+  verified: boolean;
+  startIssued: boolean;
+  message: string;
+  error?: string;
+  commandIds: string[];
+}
+export interface LeagueObservation {
+  connected: boolean;
+  vexAvailable: boolean;
+  idle: boolean;
+  hostRiotId?: string;
+  phase:
+    | "None"
+    | "Lobby"
+    | "ChampSelect"
+    | "GameStart"
+    | "InProgress"
+    | "EndOfGame"
+    | "Unknown";
+  lobby?: {
+    name: string;
+    custom: boolean;
+    mapId: number;
+    participants: Participant[];
+  };
+  selectedChampions?: Participant[];
+  error?: string;
+  capabilities: {
+    observe: boolean;
+    createLobby: boolean;
+    startLobby: boolean;
+    championSelect: boolean;
+    combatAI: false;
+  };
+}
+export interface HostStatus {
+  protocolVersion: 1;
+  hostId: string;
+  role: "Bot Host";
+  mode: "demo" | "live";
+  league: LeagueObservation;
+  available: boolean;
+  ready: boolean;
+  recoveryRequired: boolean;
+  session?: Session;
+  revision: number;
+}
+export interface ConnectionStatus {
+  role: "Player" | "Bot Host";
+  paired: boolean;
+  reachable: boolean;
+  hostUrl?: string;
+  host?: HostStatus;
+  error?: string;
+}
+export class ProtocolError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+    public status = 409,
+  ) {
+    super(message);
+  }
+}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+playwright-report/
+test-results/
+.DS_Store
+*.tsbuildinfo
+.101/
+desktop-dist/
+release/
+*.log
+.env
+.env.*
+!.env.example
+.commandcode/

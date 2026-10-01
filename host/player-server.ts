@@ -1,0 +1,223 @@
+import http from "node:http";
+import { readFileSync, existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join, resolve, extname } from "node:path";
+import { z } from "zod";
+import { remoteCall, validatePairing, type Pairing } from "./security";
+import { makePairing, localRoot, writePrivate } from "./config";
+import { body, json, failure, withinRoot } from "./http";
+import {
+  ProtocolError,
+  type ConnectionStatus,
+  type HostStatus,
+} from "../shared/protocol";
+/** Loopback-only UI gateway: browser never handles an LCU secret or sends requests to League. */
+export async function createPlayerServer(
+  role: "Player" | "Bot Host" = "Player",
+  port = role === "Player" ? 4174 : 4175,
+  demo = false,
+  operatorUrl?: string,
+  options: { assetsDir?: string; dataDir?: string } = {},
+) {
+  const file = join(options.dataDir ?? localRoot, "player", "pairing.json");
+  const assetsRoot = resolve(options.assetsDir ?? "dist");
+  let pendingMutations = 0;
+  let restarting = false;
+  let pairing: Pairing | undefined =
+    role === "Bot Host"
+      ? makePairing(operatorUrl, true)
+      : demo
+        ? makePairing()
+        : existsSync(file) && JSON.parse(readFileSync(file, "utf8"))
+          ? validatePairing(JSON.parse(readFileSync(file, "utf8")))
+          : undefined;
+  const server = http.createServer(
+    { requestTimeout: 5000, headersTimeout: 5000 },
+    async (req, res) => {
+      let mutation = false;
+      try {
+        if (req.method === "POST" && req.url?.startsWith("/api/")) {
+          if (restarting)
+            throw new ProtocolError(
+              "RESTARTING",
+              "101 is restarting for an update.",
+              409,
+            );
+          pendingMutations++;
+          mutation = true;
+        }
+        const allowedHosts = [
+          `127.0.0.1:${req.socket.localPort}`,
+          `localhost:${req.socket.localPort}`,
+          "127.0.0.1:5173",
+          "localhost:5173",
+        ];
+        if (!allowedHosts.includes(req.headers.host ?? ""))
+          throw new ProtocolError(
+            "INVALID_HOST",
+            "This UI is available only on loopback.",
+            403,
+          );
+        const path = new URL(req.url ?? "/", "http://localhost").pathname;
+        if (path.startsWith("/api/")) {
+          if (
+            req.headers["x-101-client"] !== "protocol-v1" ||
+            (req.headers.origin &&
+              ![
+                "http://127.0.0.1:5173",
+                "http://localhost:5173",
+                `http://127.0.0.1:${req.socket.localPort}`,
+                `http://localhost:${req.socket.localPort}`,
+              ].includes(req.headers.origin))
+          )
+            throw new ProtocolError(
+              "INVALID_ORIGIN",
+              "Use the local 101 app.",
+              403,
+            );
+          if (req.method === "GET" && path === "/api/connection") {
+            let status: ConnectionStatus = {
+              role,
+              paired: Boolean(pairing),
+              reachable: false,
+              hostUrl: pairing?.url,
+            };
+            if (pairing)
+              try {
+                status = {
+                  ...status,
+                  host: await remoteCall<HostStatus>(pairing, "/v1/status"),
+                  reachable: true,
+                };
+              } catch {
+                status.error =
+                  "Host unreachable or authentication failed. Check the Mac host and pairing.";
+              }
+            json(res, status);
+            return;
+          }
+          if (req.method === "POST" && path === "/api/pair") {
+            if (role !== "Player")
+              throw new ProtocolError("ROLE", "Pair from the Player app.", 403);
+            const { code } = z
+              .object({ code: z.string().max(16000) })
+              .strict()
+              .parse(await body(req));
+            if (!code.startsWith("101pair-"))
+              throw new ProtocolError(
+                "INVALID_PAIRING",
+                "Paste the pairing code generated on the Mac.",
+                400,
+              );
+            let candidate: Pairing;
+            try {
+              candidate = validatePairing(
+                JSON.parse(Buffer.from(code.slice(8), "base64url").toString()),
+              );
+            } catch {
+              throw new ProtocolError(
+                "INVALID_PAIRING",
+                "Invalid pairing code.",
+                400,
+              );
+            }
+            await remoteCall(candidate, "/v1/status");
+            pairing = candidate;
+            writePrivate(file, pairing);
+            json(res, { paired: true });
+            return;
+          }
+          if (req.method === "POST" && path === "/api/unpair") {
+            pairing = undefined;
+            writePrivate(file, null);
+            json(res, { paired: false });
+            return;
+          }
+          if (!pairing)
+            throw new ProtocolError(
+              "NOT_PAIRED",
+              "Pair with a Mac host first.",
+              409,
+            );
+          const route = path.slice(4);
+          if (route.startsWith("/operator/") && role !== "Bot Host")
+            throw new ProtocolError(
+              "OPERATOR_REQUIRED",
+              "Use the Bot Host app on the Mac.",
+              403,
+            );
+          if (
+            req.method !== "POST" ||
+            !/^\/(v1\/sessions(?:\/[a-f0-9-]{36}\/(ready|cancel|demo_join|demo_finish))?|operator\/(availability|recovery|demo\/connection|sessions\/[a-f0-9-]{36}\/(host_ready|private_lobby)))$/.test(
+              route,
+            )
+          )
+            throw new ProtocolError(
+              "NOT_FOUND",
+              "Operation not supported.",
+              404,
+            );
+          json(res, await remoteCall(pairing, route, "POST", await body(req)));
+          return;
+        }
+        if (req.method !== "GET")
+          throw new ProtocolError("NOT_FOUND", "Not found.", 404);
+        const root = assetsRoot;
+        const asset = resolve(root, "." + path);
+        if (!withinRoot(root, asset))
+          throw new ProtocolError("NOT_FOUND", "Not found.", 404);
+        const target =
+          existsSync(asset) && extname(asset)
+            ? asset
+            : join(root, "index.html");
+        const content = await readFile(target);
+        const mime: Record<string, string> = {
+          ".html": "text/html",
+          ".js": "text/javascript",
+          ".css": "text/css",
+          ".png": "image/png",
+          ".jpg": "image/jpeg",
+          ".svg": "image/svg+xml",
+          ".woff2": "font/woff2",
+          ".woff": "font/woff",
+        };
+        res.writeHead(200, {
+          "Content-Type": mime[extname(target)] ?? "application/octet-stream",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy":
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+        });
+        res.end(content);
+      } catch (error) {
+        failure(res, error);
+      } finally {
+        if (mutation) pendingMutations--;
+      }
+    },
+  );
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  return {
+    server,
+    // A desktop update may restart only after an authoritative host check.
+    // An unreachable paired host is uncertain, rather than safe to restart.
+    async canRestart() {
+      if (pendingMutations || restarting) return false;
+      restarting = true;
+      if (!pairing) return true;
+      try {
+        const host = await remoteCall<HostStatus>(pairing, "/v1/status");
+        const safe =
+          !host.session ||
+          ["completed", "canceled", "failed"].includes(host.session.phase);
+        if (!safe) restarting = false;
+        return safe;
+      } catch {
+        restarting = false;
+        return false;
+      }
+    },
+  };
+}
