@@ -192,3 +192,66 @@ it("rejects a second host process for the same journal and refuses to unlock a r
   );
   expect(() => unlockStoppedHost("demo")).toThrow("still running");
 });
+
+it("reports Player connection transitions and request failures without credentials, player IDs or full URLs", async () => {
+  const { createPlayerServer } = await import("./player-server");
+  const events: unknown[] = [];
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: join(root, "diagnostics"),
+    onDiagnostic: (event) => {
+      events.push(event);
+    },
+  });
+  const url = `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}`;
+  const headers = {
+    "X-101-Client": "protocol-v1",
+    "Content-Type": "application/json",
+  };
+  try {
+    const code =
+      "101pair-" + Buffer.from(JSON.stringify(pair)).toString("base64url");
+    expect(
+      (
+        await fetch(url + "/api/pair", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ code }),
+        })
+      ).status,
+    ).toBe(200);
+    for (let i = 0; i < 3; i++)
+      await fetch(url + "/api/connection", { headers });
+    expect(
+      events.filter((e: any) => e.event === "host_connected"),
+    ).toHaveLength(1);
+    expect(
+      (
+        await fetch(url + "/api/v1/sessions", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            playerRiotId: "SecretPlayer#123",
+            password: "private",
+          }),
+        })
+      ).status,
+    ).toBe(400);
+    expect(events).toContainEqual({
+      event: "request_failed",
+      operation: "request",
+      code: "INVALID_REQUEST",
+      frames: [],
+    });
+    for (const secret of [
+      pair.url,
+      pair.token,
+      pair.certificate,
+      code,
+      "SecretPlayer#123",
+      "private",
+    ])
+      expect(JSON.stringify(events)).not.toContain(secret);
+  } finally {
+    await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
+  }
+});

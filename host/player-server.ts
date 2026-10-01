@@ -6,6 +6,7 @@ import { z } from "zod";
 import { remoteCall, validatePairing, type Pairing } from "./security";
 import { makePairing, localRoot, writePrivate } from "./config";
 import { body, json, failure, withinRoot } from "./http";
+import { diagnosticError, type DiagnosticEvent } from "../shared/diagnostics";
 import {
   ProtocolError,
   type ConnectionStatus,
@@ -17,12 +18,57 @@ export async function createPlayerServer(
   port = role === "Player" ? 4174 : 4175,
   demo = false,
   operatorUrl?: string,
-  options: { assetsDir?: string; dataDir?: string } = {},
+  options: {
+    assetsDir?: string;
+    dataDir?: string;
+    onDiagnostic?: (event: DiagnosticEvent) => void;
+  } = {},
 ) {
   const file = join(options.dataDir ?? localRoot, "player", "pairing.json");
   const assetsRoot = resolve(options.assetsDir ?? "dist");
   let pendingMutations = 0;
   let restarting = false;
+  let lastConnection: string | undefined;
+  let lastSession: string | undefined;
+  const record = (event: DiagnosticEvent) => {
+    try {
+      options.onDiagnostic?.(event);
+    } catch {
+      /* Diagnostics never break coordination. */
+    }
+  };
+  const observe = (status: ConnectionStatus) => {
+    const data = {
+      paired: status.paired,
+      reachable: status.reachable,
+      ...(status.host
+        ? {
+            mode: status.host.mode,
+            leagueConnected: status.host.league.connected,
+            vexAvailable: status.host.league.vexAvailable,
+            hostReady: status.host.ready,
+          }
+        : {}),
+    };
+    const connectionKey = JSON.stringify(data);
+    if (connectionKey !== lastConnection) {
+      if (status.paired)
+        record({
+          event: status.reachable ? "host_connected" : "host_disconnected",
+          ...data,
+        });
+      lastConnection = connectionKey;
+    }
+    const session = status.host?.session;
+    const sessionKey = session ? `${session.id}:${session.phase}` : undefined;
+    if (session && sessionKey !== lastSession)
+      record({
+        event: session.phase === "failed" ? "session_failed" : "session_phase",
+        phase: session.phase,
+        ...data,
+      });
+    lastSession = sessionKey;
+  };
   let pairing: Pairing | undefined =
     role === "Bot Host"
       ? makePairing(operatorUrl, true)
@@ -89,10 +135,20 @@ export async function createPlayerServer(
                   host: await remoteCall<HostStatus>(pairing, "/v1/status"),
                   reachable: true,
                 };
-              } catch {
+              } catch (error) {
                 status.error =
                   "Host unreachable or authentication failed. Check the Mac host and pairing.";
+                if (
+                  lastConnection !==
+                  JSON.stringify({ paired: status.paired, reachable: false })
+                )
+                  record({
+                    event: "request_failed",
+                    operation: "other",
+                    ...diagnosticError(error),
+                  });
               }
+            observe(status);
             json(res, status);
             return;
           }
@@ -124,12 +180,14 @@ export async function createPlayerServer(
             await remoteCall(candidate, "/v1/status");
             pairing = candidate;
             writePrivate(file, pairing);
+            record({ event: "pairing_changed", paired: true });
             json(res, { paired: true });
             return;
           }
           if (req.method === "POST" && path === "/api/unpair") {
             pairing = undefined;
             writePrivate(file, null);
+            record({ event: "pairing_changed", paired: false });
             json(res, { paired: false });
             return;
           }
@@ -189,6 +247,31 @@ export async function createPlayerServer(
         });
         res.end(content);
       } catch (error) {
+        if (req.url?.startsWith("/api/") && req.method === "POST") {
+          const path = new URL(req.url, "http://localhost").pathname;
+          const tail = path.split("/").pop();
+          const operation =
+            path === "/api/v1/sessions"
+              ? "request"
+              : [
+                    "pair",
+                    "unpair",
+                    "ready",
+                    "cancel",
+                    "demo_join",
+                    "demo_finish",
+                  ].includes(tail ?? "")
+                ? (tail as DiagnosticEvent["operation"])
+                : "other";
+          record({
+            event: "request_failed",
+            operation,
+            ...diagnosticError(error),
+            ...(error instanceof Error && error.name === "ZodError"
+              ? { code: "INVALID_REQUEST" as const }
+              : {}),
+          });
+        }
         failure(res, error);
       } finally {
         if (mutation) pendingMutations--;

@@ -12,6 +12,7 @@
   --lime: #ddf586;
   --lime-dark: #a9c55c;
 }
+.crash-fallback { max-width: 650px; margin: 15vh auto; padding: 32px; }
 * {
   box-sizing: border-box;
 }

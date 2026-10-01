@@ -40,6 +40,7 @@ import {
 } from "./components/Connection";
 import { terminal } from "../shared/protocol";
 import { DesktopUpdates } from "./components/DesktopUpdates";
+import { DesktopDiagnostics } from "./components/DesktopDiagnostics";
 import type { PracticeState } from "./domain/practice";
 const controller = new PracticeController(readSetup());
 if (import.meta.hot) import.meta.hot.dispose(() => controller.dispose());
@@ -395,7 +396,12 @@ export default function App() {
           How it works
         </button>
         <div className="sidebar-bottom">
-          <DesktopUpdates sessionActive={state.pending || Boolean(session && !terminal(session.phase))} />
+          <DesktopUpdates
+            sessionActive={
+              state.pending || Boolean(session && !terminal(session.phase))
+            }
+          />
+          <DesktopDiagnostics />
           <div className="connection">
             <span
               className={`status-dot ${connection.reachable ? "" : "offline"}`}
