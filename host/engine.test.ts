@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it } from "vitest";
-import { HostEngine, type Journal } from "./engine";
+import { privateLobbyName, HostEngine, type Journal } from "./engine";
 import { SimulatedLeagueAdapter } from "./adapters/simulated";
 import type { Session, SessionRequest } from "../shared/protocol";
 let now: number, adapter: SimulatedLeagueAdapter, engine: HostEngine;
@@ -304,4 +304,17 @@ it("locks a Player disconnect after a start intent and never starts again on rec
   await engine.tick();
   expect(adapter.startCount).toBe(1);
   expect(current().phase).toBe("failed");
+});
+
+it("generates repeatable private lobby names without numeric request fragments", () => {
+  expect(privateLobbyName("9a964543-0000-4000-8000-000000000000")).toBe(
+    "101-Practice-DEDAEFED",
+  );
+  for (let i = 0; i < 200; i++) {
+    const id = crypto.randomUUID();
+    const name = privateLobbyName(id);
+    expect(name).toMatch(/^101-Practice-[A-F]{8}$/);
+    expect(privateLobbyName(id)).toBe(name);
+    expect(name.length).toBeLessThanOrEqual(24);
+  }
 });

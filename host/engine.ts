@@ -9,6 +9,17 @@ import {
   type LeagueObservation,
 } from "../shared/protocol";
 import type { LeagueAdapter } from "./adapters/types";
+// Numeric UUID fragments can be rejected by League's lobby-name validation.
+// Keep a deterministic request suffix using letters, separate from the secret password.
+export function privateLobbyName(requestId: string) {
+  const suffix = requestId
+    .replaceAll("-", "")
+    .slice(0, 8)
+    .split("")
+    .map((char) => "ABCDEF"[parseInt(char, 16) % 6])
+    .join("");
+  return `101-Practice-${suffix}`;
+}
 export interface Journal {
   sessions: Session[];
   available: boolean;
@@ -168,7 +179,7 @@ export class HostEngine {
         updatedAt: this.now(),
         elapsed: 0,
         lobby: {
-          name: `101-${request.requestId.slice(0, 8)}`,
+          name: privateLobbyName(request.requestId),
           password: randomBytes(9).toString("base64url"),
         },
         participants: [],
