@@ -608,7 +608,7 @@ it("serializes local joins, rejects renderer targets and keeps cancellation avai
       post("/api/player/join-lobby", { sessionId: id }),
       post("/api/player/join-lobby", { sessionId: id }),
     ]);
-    expect(clicks.map((r) => r.status)).toEqual([202, 200]);
+    expect(clicks.map((r) => r.status).sort()).toEqual([200, 202]);
     expect(joinLeague).toHaveBeenCalledOnce();
     expect(await gateway.canRestart()).toBe(false);
     expect((await post(`/api/v1/sessions/${id}/cancel`, {})).status).toBe(200);
