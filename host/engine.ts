@@ -485,6 +485,10 @@ export class HostEngine {
           }
           return this.status();
         }
+        if (lobby.partyId && s.lobby.partyId !== lobby.partyId) {
+          s.lobby.partyId = lobby.partyId;
+          this.persist();
+        }
         const changed =
           JSON.stringify(s.participants) !== JSON.stringify(lobby.participants);
         s.participants = lobby.participants;

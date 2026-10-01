@@ -1,4 +1,5 @@
 import http from "node:http";
+import type { PlayerLeague } from "./player-league";
 import { readFileSync, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve, extname } from "node:path";
@@ -20,6 +21,7 @@ export async function createPlayerServer(
   demo = false,
   operatorUrl?: string,
   options: {
+    playerLeague?: PlayerLeague;
     assetsDir?: string;
     dataDir?: string;
     onDiagnostic?: (event: DiagnosticEvent) => void;
@@ -35,6 +37,10 @@ export async function createPlayerServer(
     .min(1)
     .max(65535)
     .parse(process.env.ONE01_DEMO_UI_PORT ?? 5173);
+  let playerLeague: NonNullable<ConnectionStatus["playerLeague"]> = {
+    phase: "idle",
+  };
+  let joining: Promise<void> | undefined;
   let pendingMutations = 0;
   let restarting = false;
   let lastConnection: string | undefined;
@@ -287,6 +293,7 @@ export async function createPlayerServer(
                     ...diagnosticError(error),
                   });
               }
+            if (role === "Player") status.playerLeague = playerLeague;
             observe(status);
             json(res, status);
             return;
@@ -356,6 +363,89 @@ export async function createPlayerServer(
               "Pair with a Mac host first.",
               409,
             );
+          if (req.method === "POST" && path === "/api/player/join-lobby") {
+            if (role !== "Player" || !options.playerLeague)
+              throw new ProtocolError(
+                "WINDOWS_REQUIRED",
+                "Use Join lobby in the Windows Player app.",
+              );
+            const { sessionId } = z
+              .object({ sessionId: z.uuid() })
+              .strict()
+              .parse(await body(req));
+            if (joining) {
+              if (playerLeague.sessionId !== sessionId)
+                throw new ProtocolError(
+                  "JOIN_BUSY",
+                  "Another join is still finishing.",
+                );
+              json(res, playerLeague);
+              return;
+            }
+            const trusted = pairing;
+            // Reserve synchronously before awaiting the host: parallel HTTP clicks cannot race.
+            joining = Promise.resolve();
+            playerLeague = { sessionId, phase: "opening" };
+            try {
+              const host = await remoteCall<HostStatus>(trusted, "/v1/status");
+              if (
+                host.session?.id !== sessionId ||
+                host.mode !== "live" ||
+                host.session.phase !== "waiting_for_player"
+              )
+                throw new ProtocolError(
+                  "LOBBY_UNAVAILABLE",
+                  "The session is no longer waiting for a player.",
+                );
+              playerLeague = { sessionId, phase: "opening" };
+              joining = options.playerLeague
+                .join(
+                  host,
+                  async () => {
+                    if (closed || pairing !== trusted)
+                      throw new ProtocolError(
+                        "JOIN_CANCELED",
+                        "Connection changed. Join canceled.",
+                      );
+                    return remoteCall<HostStatus>(trusted, "/v1/status");
+                  },
+                  (phase) => {
+                    playerLeague = { sessionId, phase };
+                  },
+                )
+                .then(() => {
+                  playerLeague = { sessionId, phase: "joined" };
+                })
+                .catch((error) => {
+                  playerLeague = {
+                    sessionId,
+                    phase: "error",
+                    error:
+                      error instanceof ProtocolError
+                        ? error.message
+                        : "Windows League could not join. Check League and try again.",
+                  };
+                  record({
+                    event: "request_failed",
+                    operation: "other",
+                    ...diagnosticError(error),
+                  });
+                })
+                .finally(() => {
+                  joining = undefined;
+                });
+              json(res, playerLeague, 202);
+              return;
+            } catch (error) {
+              joining = undefined;
+              playerLeague = {
+                sessionId,
+                phase: "error",
+                error: "The Mac lobby could not be reached. Try again.",
+              };
+              throw error;
+            }
+          }
           const route = path.slice(4);
           if (route.startsWith("/operator/") && role !== "Bot Host")
             throw new ProtocolError(
@@ -449,7 +539,7 @@ export async function createPlayerServer(
     // A desktop update may restart only after an authoritative host check.
     // An unreachable paired host is uncertain, rather than safe to restart.
     async canRestart() {
-      if (pendingMutations || restarting) return false;
+      if (pendingMutations || joining || restarting) return false;
       restarting = true;
       if (!pairing) return true;
       try {

@@ -83,7 +83,7 @@ export interface Session {
   readyRemaining?: number;
   gameStartedAt?: number;
   elapsed: number;
-  lobby: { name: string; password: string };
+  lobby: { name: string; password: string; partyId?: string };
   participants: Participant[];
   playerReady: boolean;
   hostReady: boolean;
@@ -109,6 +109,7 @@ export interface LeagueObservation {
     | "Unknown";
   lobby?: {
     name: string;
+    partyId?: string;
     custom: boolean;
     mapId: number;
     participants: Participant[];
@@ -144,6 +145,11 @@ export interface ConnectionStatus {
   hostUrl?: string;
   host?: HostStatus;
   error?: string;
+  playerLeague?: {
+    sessionId?: string;
+    phase: "idle" | "opening" | "joining" | "joined" | "error";
+    error?: string;
+  };
 }
 export class ProtocolError extends Error {
   constructor(

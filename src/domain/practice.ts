@@ -222,7 +222,12 @@ export class PracticeController {
     }
   };
   accept = () => this.command("ready");
-  join = () => this.command("demo_join");
+  join = () =>
+    this.state.connection.host?.mode === "live"
+      ? this.execute("/player/join-lobby", {
+          sessionId: this.state.session?.id,
+        })
+      : this.command("demo_join");
   finish = () => this.command("demo_finish");
   hostReady = () => this.command("host_ready", true);
   privateLobby = () => this.command("private_lobby", true);

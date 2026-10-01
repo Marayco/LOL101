@@ -546,3 +546,81 @@ it("does not save automatic trust when the host credential fails and retries aft
     await new Promise<void>((done) => gateway.server.close(() => done()));
   }
 });
+
+it("serializes local joins, rejects renderer targets and keeps cancellation available while League opens", async () => {
+  const security = await import("./security");
+  const { createPlayerServer } = await import("./player-server");
+  const id = crypto.randomUUID();
+  const host: any = {
+    mode: "live",
+    session: { id, phase: "waiting_for_player" },
+  };
+  const original = security.remoteCall;
+  const remote = vi
+    .spyOn(security, "remoteCall")
+    .mockImplementation(async (_pair, path) => {
+      if (path === "/v1/status") {
+        await new Promise((r) => setTimeout(r, 10));
+        return host;
+      }
+      if (path.endsWith("/cancel")) {
+        host.session.phase = "canceled";
+        return host.session;
+      }
+      return original(_pair, path);
+    });
+  let complete!: () => void;
+  let assertCurrent!: () => Promise<any>;
+  const joinLeague = vi.fn(async (_host, current) => {
+    assertCurrent = current;
+    await new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+  });
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: join(root, "join"),
+    playerLeague: { join: joinLeague },
+  });
+  const url = `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}`;
+  const headers = {
+    "X-101-Client": "protocol-v1",
+    "Content-Type": "application/json",
+  };
+  const post = (path: string, value: unknown) =>
+    fetch(url + path, { method: "POST", headers, body: JSON.stringify(value) });
+  try {
+    expect(
+      (await post("/api/player/join-lobby", { sessionId: id })).status,
+    ).toBe(409);
+    await post("/api/pair", {
+      code:
+        "101pair-" + Buffer.from(JSON.stringify(pair)).toString("base64url"),
+    });
+    expect(
+      (
+        await post("/api/player/join-lobby", {
+          sessionId: id,
+          partyId: "renderer-target",
+        })
+      ).status,
+    ).toBe(400);
+    const clicks = await Promise.all([
+      post("/api/player/join-lobby", { sessionId: id }),
+      post("/api/player/join-lobby", { sessionId: id }),
+    ]);
+    expect(clicks.map((r) => r.status)).toEqual([202, 200]);
+    expect(joinLeague).toHaveBeenCalledOnce();
+    expect(await gateway.canRestart()).toBe(false);
+    expect((await post(`/api/v1/sessions/${id}/cancel`, {})).status).toBe(200);
+    expect((await assertCurrent()).session.phase).toBe("canceled");
+    complete();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(
+      (await post("/api/player/join-lobby", { sessionId: id })).status,
+    ).toBe(409);
+  } finally {
+    complete?.();
+    remote.mockRestore();
+    await new Promise<void>((r) => gateway.server.close(() => r()));
+  }
+});

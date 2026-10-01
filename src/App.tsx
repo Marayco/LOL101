@@ -632,30 +632,51 @@ export default function App() {
                             ? "Verifying participants"
                             : "Join the private lobby"}
                         </h2>
-                        {session && (
-                          <dl className="lobby-details">
-                            <div>
-                              <dt>Lobby</dt>
-                              <dd>{session.lobby.name}</dd>
-                            </div>
-                            <div>
-                              <dt>Password</dt>
-                              <dd>{session.lobby.password}</dd>
-                            </div>
-                          </dl>
+                        {session?.phase === "waiting_for_player" && (
+                          <button
+                            className="primary full"
+                            disabled={
+                              busy ||
+                              (state.connection.playerLeague?.sessionId ===
+                                session.id &&
+                                ["opening", "joining", "joined"].includes(
+                                  state.connection.playerLeague.phase,
+                                ))
+                            }
+                            onClick={() => void controller.join()}
+                          >
+                            {mode === "demo"
+                              ? "Join demo lobby"
+                              : state.connection.playerLeague?.sessionId ===
+                                    session.id &&
+                                  state.connection.playerLeague.phase ===
+                                    "opening"
+                                ? "Opening League…"
+                                : state.connection.playerLeague?.sessionId ===
+                                      session.id &&
+                                    state.connection.playerLeague.phase ===
+                                      "joining"
+                                  ? "Joining lobby…"
+                                  : state.connection.playerLeague?.sessionId ===
+                                        session.id &&
+                                      state.connection.playerLeague.phase ===
+                                        "joined"
+                                    ? "Joined · verifying players"
+                                    : "Join lobby"}
+                            <ArrowRight size={18} />
+                          </button>
                         )}
-                        <p>{session?.message}</p>
-                        {mode === "demo" &&
-                          session?.phase === "waiting_for_player" && (
-                            <button
-                              className="primary full"
-                              disabled={busy}
-                              onClick={() => void controller.join()}
-                            >
-                              Join demo lobby
-                              <ArrowRight size={18} />
-                            </button>
+                        {mode === "live" &&
+                          state.connection.playerLeague?.sessionId ===
+                            session?.id &&
+                          state.connection.playerLeague?.error && (
+                            <p role="alert">
+                              {state.connection.playerLeague.error}
+                            </p>
                           )}
+                        {session?.phase === "verifying_lobby" && (
+                          <p>{session.message}</p>
+                        )}
                       </>
                     )}
                     {phase === "ready" && (
