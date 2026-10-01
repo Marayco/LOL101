@@ -59,7 +59,7 @@ export function ConnectionDialog({
         <ConnectionStrip state={state} />
         {(c.error || state.notice) && (
           <p className="connection-error" role="alert">
-            {c.error ?? state.notice}
+            {state.notice ?? c.error}
           </p>
         )}
         {c.host?.league.error && (
