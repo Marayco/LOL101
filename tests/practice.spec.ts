@@ -5,6 +5,8 @@ import {
   type APIRequestContext,
 } from "@playwright/test";
 const headers = { "X-101-Client": "protocol-v1" };
+const operatorUrl =
+  process.env.ONE01_E2E_OPERATOR_URL ?? "http://127.0.0.1:4175";
 async function connection(request: APIRequestContext) {
   return (await request.get("/api/connection", { headers })).json();
 }
@@ -42,7 +44,7 @@ async function begin(page: Page) {
   ).toBeVisible({ timeout: 12000 });
 }
 test.beforeEach(async ({ page, request }) => {
-  await request.post("http://127.0.0.1:4175/api/operator/demo/connection", {
+  await request.post(operatorUrl + "/api/operator/demo/connection", {
     headers,
     data: { connected: true },
   });
@@ -137,7 +139,7 @@ test("Mac Bot Host controls are separate and a disconnect cannot silently start 
   context,
 }) => {
   const operator = await context.newPage();
-  await operator.goto("http://127.0.0.1:4175");
+  await operator.goto(operatorUrl);
   await expect(
     operator.getByRole("heading", { name: "Bot Host.", exact: true }),
   ).toBeVisible();

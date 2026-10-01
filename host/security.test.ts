@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32, posix } from "node:path";
 import { withinRoot } from "./http";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   hostUrl,
   localAddress,
@@ -253,5 +253,296 @@ it("reports Player connection transitions and request failures without credentia
       expect(JSON.stringify(events)).not.toContain(secret);
   } finally {
     await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
+  }
+});
+
+it("remembers first pairing and reconnects to the same pinned host at a new address without approval", async () => {
+  const { createPlayerServer } = await import("./player-server");
+  const { writePrivate } = await import("./config");
+  const dataDir = join(root, "rediscovery");
+  const file = join(dataDir, "player/pairing.json");
+  writePrivate(file, { ...pair, url: "https://127.0.0.1:1" });
+  const discover = vi.fn(async () => [pair.url]);
+  let gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir,
+    discover,
+  });
+  const get = () =>
+    fetch(
+      `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}/api/connection`,
+      { headers: { "X-101-Client": "protocol-v1" } },
+    );
+  try {
+    expect((await (await get()).json()).paired).toBe(true);
+    await vi.waitFor(() =>
+      expect(JSON.parse(readFileSync(file, "utf8")).url).toBe(pair.url),
+    );
+    expect((await (await get()).json()).reachable).toBe(true);
+    expect(discover).toHaveBeenCalledTimes(1);
+    await new Promise<void>((done) => gateway.server.close(() => done()));
+    gateway = await createPlayerServer("Player", 0, false, undefined, {
+      dataDir,
+      discover,
+    });
+    expect((await (await get()).json()).reachable).toBe(true);
+    expect(discover).toHaveBeenCalledTimes(1);
+  } finally {
+    await new Promise<void>((done) => gateway.server.close(() => done()));
+  }
+});
+
+it("cannot restore trust after Unpair while discovery is in flight", async () => {
+  const { createPlayerServer } = await import("./player-server");
+  const { writePrivate } = await import("./config");
+  const dataDir = join(root, "unpair-discovery");
+  const file = join(dataDir, "player/pairing.json");
+  writePrivate(file, { ...pair, url: "https://127.0.0.1:1" });
+  let finish!: (addresses: string[]) => void;
+  const discover = vi.fn(
+    () =>
+      new Promise<string[]>((done) => {
+        finish = done;
+      }),
+  );
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir,
+    discover,
+  });
+  const url = `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}`;
+  const headers = { "X-101-Client": "protocol-v1" };
+  try {
+    await fetch(url + "/api/connection", { headers });
+    expect(discover).toHaveBeenCalledTimes(1);
+    expect(
+      (await fetch(url + "/api/unpair", { method: "POST", headers })).status,
+    ).toBe(200);
+    finish([pair.url]);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(JSON.parse(readFileSync(file, "utf8"))).toBeNull();
+    expect(
+      (await (await fetch(url + "/api/connection", { headers })).json()).paired,
+    ).toBe(false);
+  } finally {
+    await new Promise<void>((done) => gateway.server.close(() => done()));
+  }
+});
+
+it("exposes a scoped first-pairing code only in the local Bot Host role", async () => {
+  const { createPlayerServer } = await import("./player-server");
+  const { setupHost } = await import("./config");
+  const operator = await createPlayerServer("Bot Host", 0, false, pair.url);
+  const player = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: join(root, "no-code-player"),
+  });
+  const get = (
+    gateway: typeof operator,
+    headers = { "X-101-Client": "protocol-v1" },
+  ) =>
+    fetch(
+      `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}/api/pairing-code`,
+      { headers },
+    );
+  try {
+    expect((await get(player)).status).toBe(403);
+    expect((await get(operator, { "X-101-Client": "" })).status).toBe(403);
+    const value = await (await get(operator)).json();
+    const trusted = validatePairing(
+      JSON.parse(Buffer.from(value.code.slice(8), "base64url").toString()),
+    );
+    expect(trusted.token).toBe(pair.token);
+    expect(trusted.token).not.toBe(setupHost().operatorToken);
+    expect(await remoteCall(trusted, "/v1/status")).toMatchObject({
+      role: "Bot Host",
+    });
+  } finally {
+    await Promise.all(
+      [operator, player].map(
+        (g) => new Promise<void>((done) => g.server.close(() => done())),
+      ),
+    );
+  }
+});
+
+it("automatically enrolls from authenticated private trust, deduplicates polls and persists without a pairing click", async () => {
+  const { createPlayerServer } = await import("./player-server");
+  const { privateHostLink, hostLinkTag, hostLinkRepository } =
+    await import("./enrollment");
+  const token = "github_pat_test_private_access";
+  const request = vi.fn(
+    async (url: string | URL | Request, options?: RequestInit) => {
+      expect(options?.headers).toMatchObject({
+        Authorization: `Bearer ${token}`,
+      });
+      expect(options?.redirect).toBe("error");
+      const value = String(url).endsWith(`/releases/tags/${hostLinkTag}`)
+        ? {
+            tag_name: hostLinkTag,
+            prerelease: true,
+            draft: false,
+            body: JSON.stringify(pair),
+          }
+        : { private: true, full_name: hostLinkRepository };
+      return new Response(JSON.stringify(value));
+    },
+  );
+  const dataDir = join(root, "auto-enroll");
+  const autoPair = vi.fn(async () =>
+    privateHostLink(token, request as typeof fetch),
+  );
+  let gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir,
+    autoPair,
+  });
+  const get = async () =>
+    (
+      await fetch(
+        `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}/api/connection`,
+        { headers: { "X-101-Client": "protocol-v1" } },
+      )
+    ).json();
+  try {
+    await Promise.all([get(), get(), get()]);
+    await vi.waitFor(async () =>
+      expect(await get()).toMatchObject({ paired: true, reachable: true }),
+    );
+    expect(autoPair).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(await get())).not.toContain(pair.token);
+    await new Promise<void>((done) => gateway.server.close(() => done()));
+    gateway = await createPlayerServer("Player", 0, false, undefined, {
+      dataDir,
+      autoPair,
+    });
+    expect(await get()).toMatchObject({ paired: true, reachable: true });
+    expect(autoPair).toHaveBeenCalledTimes(1);
+  } finally {
+    await new Promise<void>((done) => gateway.server.close(() => done()));
+  }
+});
+
+it("never adopts public, unauthorized, malformed or unpinned host trust", async () => {
+  const { privateHostLink, hostLinkTag, hostLinkRepository } =
+    await import("./enrollment");
+  for (const bad of [
+    "public",
+    "unauthorized",
+    "pin",
+    "operator-extra",
+    "public-url",
+    "not-prerelease",
+  ]) {
+    const request = vi.fn(async (url: string | URL | Request) => {
+      if (bad === "unauthorized")
+        return new Response("Unauthorized", { status: 401 });
+      if (!String(url).endsWith(`/releases/tags/${hostLinkTag}`))
+        return new Response(
+          JSON.stringify({
+            private: bad !== "public",
+            full_name: hostLinkRepository,
+          }),
+        );
+      const candidate =
+        bad === "pin"
+          ? { ...pair, fingerprint: "0".repeat(64) }
+          : bad === "operator-extra"
+            ? { ...pair, operatorToken: "0".repeat(64) }
+            : bad === "public-url"
+              ? { ...pair, url: "https://example.com" }
+              : pair;
+      return new Response(
+        JSON.stringify({
+          tag_name: hostLinkTag,
+          draft: false,
+          prerelease: bad !== "not-prerelease",
+          body: JSON.stringify(candidate),
+        }),
+      );
+    });
+    await expect(
+      privateHostLink("private-token", request as typeof fetch),
+    ).rejects.toThrow();
+  }
+  const request = vi.fn();
+  expect(await privateHostLink(undefined, request)).toBeUndefined();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("Unpair cancels pending automatic enrollment and stays opted out after restart", async () => {
+  const { createPlayerServer } = await import("./player-server");
+  let finish!: (value: Pairing) => void;
+  const autoPair = vi.fn(
+    () =>
+      new Promise<Pairing>((done) => {
+        finish = done;
+      }),
+  );
+  const dataDir = join(root, "auto-unpair");
+  let gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir,
+    autoPair,
+  });
+  const url = () =>
+    `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}`;
+  const headers = { "X-101-Client": "protocol-v1" };
+  try {
+    await fetch(url() + "/api/connection", { headers });
+    expect(autoPair).toHaveBeenCalledTimes(1);
+    await fetch(url() + "/api/unpair", { method: "POST", headers });
+    finish(pair);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(
+      JSON.parse(readFileSync(join(dataDir, "player/pairing.json"), "utf8")),
+    ).toBeNull();
+    await new Promise<void>((done) => gateway.server.close(() => done()));
+    gateway = await createPlayerServer("Player", 0, false, undefined, {
+      dataDir,
+      autoPair,
+    });
+    expect(
+      await (await fetch(url() + "/api/connection", { headers })).json(),
+    ).toMatchObject({ paired: false, automaticPairing: false });
+    expect(autoPair).toHaveBeenCalledTimes(1);
+  } finally {
+    await new Promise<void>((done) => gateway.server.close(() => done()));
+  }
+});
+
+it("does not save automatic trust when the host credential fails and retries after restart", async () => {
+  const { createPlayerServer } = await import("./player-server");
+  const { existsSync } = await import("node:fs");
+  const dataDir = join(root, "auto-auth-failure");
+  const discover = vi.fn(async () => []);
+  let candidate = { ...pair, token: "0".repeat(64) };
+  const autoPair = vi.fn(async () => candidate);
+  let gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir,
+    autoPair,
+    discover,
+  });
+  const get = async () =>
+    (
+      await fetch(
+        `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}/api/connection`,
+        { headers: { "X-101-Client": "protocol-v1" } },
+      )
+    ).json();
+  try {
+    await get();
+    await vi.waitFor(() => expect(discover).toHaveBeenCalledTimes(1));
+    expect(existsSync(join(dataDir, "player/pairing.json"))).toBe(false);
+    expect(await get()).toMatchObject({ paired: false, reachable: false });
+    await new Promise<void>((done) => gateway.server.close(() => done()));
+    candidate = pair;
+    gateway = await createPlayerServer("Player", 0, false, undefined, {
+      dataDir,
+      autoPair,
+      discover,
+    });
+    await get();
+    await vi.waitFor(async () =>
+      expect(await get()).toMatchObject({ paired: true, reachable: true }),
+    );
+  } finally {
+    await new Promise<void>((done) => gateway.server.close(() => done()));
   }
 });

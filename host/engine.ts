@@ -112,6 +112,8 @@ export class HostEngine {
           }
         : undefined,
       revision: session?.revision ?? 0,
+      playerConnected:
+        this.playerSeen > 0 && this.now() - this.playerSeen < 8000,
     });
   }
   request(request: SessionRequest) {

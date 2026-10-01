@@ -45,6 +45,7 @@ export function ConnectionDialog({
   onClose: () => void;
 }) {
   const [code, setCode] = useState("");
+  const [changeHost, setChangeHost] = useState(false);
   const c = state.connection;
   return (
     <Dialog title={`${c.role} connection`} onClose={onClose}>
@@ -64,27 +65,15 @@ export function ConnectionDialog({
         {c.host?.league.error && (
           <p className="connection-error">{c.host.league.error}</p>
         )}
-        {c.role === "Player" && (
+        {c.role === "Player" && c.paired && !changeHost && (
           <>
-            <label htmlFor="pairing-code">Mac pairing code</label>
-            <textarea
-              id="pairing-code"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="101pair-…"
-              spellCheck={false}
-            />
-            <button
-              className="primary full"
-              disabled={!code.trim() || state.pending}
-              onClick={() =>
-                void controller.pair(code.trim()).then(() => setCode(""))
-              }
-            >
-              <Wifi size={17} />
-              Pair with host
+            <p className="manual-steps">
+              This PC reconnects to its trusted Mac automatically.
+            </p>
+            <button className="text-button" onClick={() => setChangeHost(true)}>
+              Pair a different host
             </button>
-            {c.paired && state.phase === "setup" && (
+            {state.phase === "setup" && (
               <button
                 className="text-button"
                 onClick={() => void controller.unpair()}
@@ -94,6 +83,57 @@ export function ConnectionDialog({
             )}
           </>
         )}
+        {c.role === "Player" &&
+          !c.paired &&
+          c.automaticPairing &&
+          !changeHost && (
+            <>
+              <p className="manual-steps">
+                Connecting to your Mac automatically through private GitHub
+                access.
+              </p>
+              <button
+                className="text-button"
+                onClick={() => setChangeHost(true)}
+              >
+                Manual connection
+              </button>
+            </>
+          )}
+        {c.role === "Player" &&
+          ((!c.paired && !c.automaticPairing) || changeHost) && (
+            <>
+              <label htmlFor="pairing-code">Mac pairing code</label>
+              <textarea
+                id="pairing-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="101pair-…"
+                spellCheck={false}
+              />
+              <button
+                className="primary full"
+                disabled={!code.trim() || state.pending}
+                onClick={() =>
+                  void controller.pair(code.trim()).then(() => {
+                    setCode("");
+                    setChangeHost(false);
+                  })
+                }
+              >
+                <Wifi size={17} />
+                Pair with host
+              </button>
+              {c.paired && state.phase === "setup" && (
+                <button
+                  className="text-button"
+                  onClick={() => void controller.unpair()}
+                >
+                  Unpair
+                </button>
+              )}
+            </>
+          )}
       </div>
     </Dialog>
   );
@@ -107,6 +147,23 @@ export function HostRoom({
 }) {
   const h = state.connection.host,
     s = h?.session;
+  const [copy, setCopy] = useState("");
+  const copyPairing = async () => {
+    try {
+      if (window.botHost101) await window.botHost101.copyPairing();
+      else {
+        const response = await fetch("/api/pairing-code", {
+          headers: { "X-101-Client": "protocol-v1" },
+        });
+        if (!response.ok) throw new Error("Pairing unavailable.");
+        const value = await response.json();
+        await navigator.clipboard.writeText(value.code);
+      }
+      setCopy("Copied. Paste once in Windows → Connection.");
+    } catch {
+      setCopy("Could not copy. Use npm run host:pair on this Mac.");
+    }
+  };
   return (
     <section className="host-room config-body">
       <div className="section-heading">
@@ -119,7 +176,13 @@ export function HostRoom({
         </span>
       </div>
       {h?.league.error && <p className="connection-error">{h.league.error}</p>}
+      <p className="manual-steps">
+        {h?.playerConnected ? "Player app connected" : "Waiting for Player app"}
+      </p>
       <div className="host-actions">
+        <button className="secondary" onClick={() => void copyPairing()}>
+          Copy Windows pairing code
+        </button>
         <button
           className="secondary"
           disabled={
@@ -148,6 +211,11 @@ export function HostRoom({
           </button>
         )}
       </div>
+      {copy && (
+        <p className="manual-steps" role="status">
+          {copy}
+        </p>
+      )}
       {h?.mode === "live" && (
         <p className="manual-steps">
           Lobby creation, champion picks and start are manual. Client status is

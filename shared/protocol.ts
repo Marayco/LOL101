@@ -132,12 +132,14 @@ export interface HostStatus {
   available: boolean;
   ready: boolean;
   recoveryRequired: boolean;
+  playerConnected?: boolean;
   session?: Session;
   revision: number;
 }
 export interface ConnectionStatus {
   role: "Player" | "Bot Host";
   paired: boolean;
+  automaticPairing?: boolean;
   reachable: boolean;
   hostUrl?: string;
   host?: HostStatus;

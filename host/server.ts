@@ -15,6 +15,8 @@ import { HostEngine, type Journal } from "./engine";
 import { SimulatedLeagueAdapter } from "./adapters/simulated";
 import { LiveLeagueAdapter } from "./adapters/league";
 import { writePrivate } from "./config";
+import { startDiscoveryResponder } from "./discovery";
+import { X509Certificate } from "node:crypto";
 export async function createHost(
   mode: "demo" | "live",
   listen = "127.0.0.1",
@@ -154,6 +156,24 @@ export async function createHost(
       });
       server.listen(port, listen, resolve);
     });
+    if (listen !== "127.0.0.1" && listen !== "::1") {
+      try {
+        const fingerprint = new X509Certificate(
+          readFileSync(config.certFile),
+        ).fingerprint256
+          .replaceAll(":", "")
+          .toLowerCase();
+        const discovery = await startDiscoveryResponder(
+          fingerprint,
+          (server.address() as { port: number }).port,
+        );
+        server.on("close", () => discovery.close());
+      } catch {
+        console.warn(
+          "101 LAN rediscovery is unavailable. Saved pairing still works at this host address.",
+        );
+      }
+    }
     return { server, engine, adapter, config };
   } catch (error) {
     releaseLock();

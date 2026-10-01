@@ -7,6 +7,7 @@ import { remoteCall, validatePairing, type Pairing } from "./security";
 import { makePairing, localRoot, writePrivate } from "./config";
 import { body, json, failure, withinRoot } from "./http";
 import { diagnosticError, type DiagnosticEvent } from "../shared/diagnostics";
+import { discoverTrustedHost } from "./discovery";
 import {
   ProtocolError,
   type ConnectionStatus,
@@ -22,10 +23,18 @@ export async function createPlayerServer(
     assetsDir?: string;
     dataDir?: string;
     onDiagnostic?: (event: DiagnosticEvent) => void;
+    discover?: typeof discoverTrustedHost;
+    autoPair?: () => Promise<Pairing | undefined>;
   } = {},
 ) {
   const file = join(options.dataDir ?? localRoot, "player", "pairing.json");
   const assetsRoot = resolve(options.assetsDir ?? "dist");
+  const devPort = z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(65535)
+    .parse(process.env.ONE01_DEMO_UI_PORT ?? 5173);
   let pendingMutations = 0;
   let restarting = false;
   let lastConnection: string | undefined;
@@ -73,10 +82,134 @@ export async function createPlayerServer(
     role === "Bot Host"
       ? makePairing(operatorUrl, true)
       : demo
-        ? makePairing()
+        ? makePairing(operatorUrl)
         : existsSync(file) && JSON.parse(readFileSync(file, "utf8"))
           ? validatePairing(JSON.parse(readFileSync(file, "utf8")))
           : undefined;
+  let discovering = false,
+    nextDiscovery = 0,
+    pairingGeneration = 0,
+    closed = false;
+  // A deliberate Unpair persists as null and disables initial enrollment.
+  let autoPairStopped = existsSync(file) && !pairing;
+  let enrolling = false,
+    nextEnrollment = 0;
+  let enrollmentError: string | undefined;
+  const enroll = async () => {
+    if (
+      role !== "Player" ||
+      !options.autoPair ||
+      pairing ||
+      autoPairStopped ||
+      enrolling ||
+      closed ||
+      restarting ||
+      Date.now() < nextEnrollment
+    )
+      return;
+    enrolling = true;
+    nextEnrollment = Date.now() + 15000;
+    const generation = pairingGeneration;
+    try {
+      const received = await options.autoPair();
+      if (!received) {
+        enrollmentError =
+          "Connect private GitHub access in App updates to find your Mac automatically.";
+        return;
+      }
+      const candidate = validatePairing(received);
+      try {
+        await remoteCall(candidate, "/v1/status");
+      } catch {
+        const addresses = await (options.discover ?? discoverTrustedHost)(
+          candidate,
+        );
+        let connected = false;
+        for (const url of addresses) {
+          const relocated = validatePairing({ ...candidate, url });
+          try {
+            await remoteCall(relocated, "/v1/status");
+            candidate.url = relocated.url;
+            connected = true;
+            break;
+          } catch {
+            /* Only the authenticated pinned Mac may enroll. */
+          }
+        }
+        if (!connected) {
+          enrollmentError =
+            "Mac host unavailable. Leave launch.command open on the same local network.";
+          return;
+        }
+      }
+      if (
+        closed ||
+        restarting ||
+        autoPairStopped ||
+        pairing ||
+        generation !== pairingGeneration
+      )
+        return;
+      writePrivate(file, candidate);
+      pairing = candidate;
+      enrollmentError = undefined;
+      pairingGeneration++;
+      record({ event: "pairing_changed", paired: true });
+    } catch {
+      enrollmentError =
+        "Automatic connection unavailable. Check private GitHub access and the Mac host.";
+      /* No secrets or upstream GitHub errors reach the renderer. */
+    } finally {
+      enrolling = false;
+    }
+  };
+  const rediscover = async () => {
+    if (
+      role !== "Player" ||
+      !pairing ||
+      discovering ||
+      Date.now() < nextDiscovery ||
+      closed ||
+      restarting
+    )
+      return;
+    discovering = true;
+    nextDiscovery = Date.now() + 15000;
+    const saved = pairing,
+      generation = pairingGeneration;
+    try {
+      const addresses = await (options.discover ?? discoverTrustedHost)(saved);
+      for (const url of addresses) {
+        if (
+          closed ||
+          generation !== pairingGeneration ||
+          pairing !== saved ||
+          restarting
+        )
+          return;
+        const candidate = validatePairing({ ...saved, url });
+        try {
+          await remoteCall(candidate, "/v1/status");
+          if (
+            closed ||
+            generation !== pairingGeneration ||
+            pairing !== saved ||
+            restarting
+          )
+            return;
+          writePrivate(file, candidate);
+          pairing = candidate;
+          return;
+        } catch {
+          /* Discovery cannot replace the pinned HTTPS trust check. */
+        }
+      }
+    } catch {
+      /* Offline/firewalled LAN discovery is optional. */
+    } finally {
+      discovering = false;
+    }
+  };
   const server = http.createServer(
     { requestTimeout: 5000, headersTimeout: 5000 },
     async (req, res) => {
@@ -95,8 +228,8 @@ export async function createPlayerServer(
         const allowedHosts = [
           `127.0.0.1:${req.socket.localPort}`,
           `localhost:${req.socket.localPort}`,
-          "127.0.0.1:5173",
-          "localhost:5173",
+          `127.0.0.1:${devPort}`,
+          `localhost:${devPort}`,
         ];
         if (!allowedHosts.includes(req.headers.host ?? ""))
           throw new ProtocolError(
@@ -110,8 +243,8 @@ export async function createPlayerServer(
             req.headers["x-101-client"] !== "protocol-v1" ||
             (req.headers.origin &&
               ![
-                "http://127.0.0.1:5173",
-                "http://localhost:5173",
+                `http://127.0.0.1:${devPort}`,
+                `http://localhost:${devPort}`,
                 `http://127.0.0.1:${req.socket.localPort}`,
                 `http://localhost:${req.socket.localPort}`,
               ].includes(req.headers.origin))
@@ -122,11 +255,16 @@ export async function createPlayerServer(
               403,
             );
           if (req.method === "GET" && path === "/api/connection") {
+            if (!pairing) void enroll();
             let status: ConnectionStatus = {
               role,
               paired: Boolean(pairing),
+              automaticPairing: Boolean(options.autoPair && !autoPairStopped),
               reachable: false,
               hostUrl: pairing?.url,
+              ...(!pairing && !autoPairStopped && enrollmentError
+                ? { error: enrollmentError }
+                : {}),
             };
             if (pairing)
               try {
@@ -136,6 +274,7 @@ export async function createPlayerServer(
                   reachable: true,
                 };
               } catch (error) {
+                void rediscover();
                 status.error =
                   "Host unreachable or authentication failed. Check the Mac host and pairing.";
                 if (
@@ -150,6 +289,22 @@ export async function createPlayerServer(
               }
             observe(status);
             json(res, status);
+            return;
+          }
+          if (req.method === "GET" && path === "/api/pairing-code") {
+            if (role !== "Bot Host")
+              throw new ProtocolError(
+                "OPERATOR_REQUIRED",
+                "Copy pairing on the Mac Bot Host.",
+                403,
+              );
+            json(res, {
+              code:
+                "101pair-" +
+                Buffer.from(JSON.stringify(makePairing(operatorUrl))).toString(
+                  "base64url",
+                ),
+            });
             return;
           }
           if (req.method === "POST" && path === "/api/pair") {
@@ -179,13 +334,17 @@ export async function createPlayerServer(
             }
             await remoteCall(candidate, "/v1/status");
             pairing = candidate;
+            autoPairStopped = false;
+            pairingGeneration++;
             writePrivate(file, pairing);
             record({ event: "pairing_changed", paired: true });
             json(res, { paired: true });
             return;
           }
           if (req.method === "POST" && path === "/api/unpair") {
+            autoPairStopped = true;
             pairing = undefined;
+            pairingGeneration++;
             writePrivate(file, null);
             record({ event: "pairing_changed", paired: false });
             json(res, { paired: false });
@@ -278,6 +437,9 @@ export async function createPlayerServer(
       }
     },
   );
+  server.on("close", () => {
+    closed = true;
+  });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);

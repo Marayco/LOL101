@@ -81,7 +81,9 @@ export function remoteCall<T>(
         ca: pairing.certificate,
         rejectUnauthorized: true,
         checkServerIdentity(host, cert) {
-          const error = checkServerIdentity(host, cert);
+          // The pinned host certificate includes DNS:localhost. Its stable
+          // identity is the certificate, rather than a DHCP-assigned LAN IP.
+          const error = checkServerIdentity("localhost", cert);
           if (error) return error;
           if (
             cert.fingerprint256.replaceAll(":", "").toLowerCase() !==

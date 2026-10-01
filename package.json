@@ -16,6 +16,7 @@
     "host:live": "tsx scripts/host.ts --live",
     "host:inspect": "tsx scripts/inspect.ts",
     "host:ui": "tsx scripts/player.ts --operator",
+    "host:launch": "tsx scripts/launch-host.ts",
     "player": "tsx scripts/player.ts",
     "demo": "npm run build && tsx scripts/demo.ts",
     "host:verify": "tsx scripts/verify-live.ts",
