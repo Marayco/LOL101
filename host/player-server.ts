@@ -117,6 +117,7 @@ export async function createPlayerServer(
   let lastConnection: string | undefined;
   let lastSession: string | undefined;
   let lastPlayerState: string | undefined;
+  let lastPracticeActive = false;
   const record = (event: DiagnosticEvent) => {
     try {
       options.onDiagnostic?.(event);
@@ -130,6 +131,7 @@ export async function createPlayerServer(
       selecting ||
       closed ||
       restarting ||
+      options.localMatchActive?.() ||
       !pairing ||
       host.mode !== "live" ||
       host.session?.phase !== "champion_select" ||
@@ -245,6 +247,7 @@ export async function createPlayerServer(
       !pairing ||
       closed ||
       restarting ||
+      options.localMatchActive?.() ||
       cleaning ||
       selecting ||
       joining ||
@@ -311,6 +314,13 @@ export async function createPlayerServer(
       });
   };
   const observe = (status: ConnectionStatus) => {
+    if (status.reachable && status.host)
+      lastPracticeActive = Boolean(
+        status.host.session &&
+        !["completed", "canceled", "failed"].includes(
+          status.host.session.phase,
+        ),
+      );
     const data = {
       paired: status.paired,
       reachable: status.reachable,
@@ -1046,12 +1056,15 @@ export async function createPlayerServer(
       if (!pairing) return false;
       try {
         const host = await remoteCall<HostStatus>(pairing, "/v1/status");
-        return Boolean(
+        lastPracticeActive = Boolean(
           host.session &&
           !["completed", "canceled", "failed"].includes(host.session.phase),
         );
+        return lastPracticeActive;
       } catch {
-        return true;
+        // Teaching owns a Windows-local match. An offline Mac alone must not block it.
+        // A known active practice or local mutation still reserves League; preflight also verifies local None.
+        return lastPracticeActive;
       }
     },
     // A desktop update may restart only after an authoritative host check.

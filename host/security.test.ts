@@ -1011,3 +1011,63 @@ it("coalesces Windows cleanup, reports it internally and refuses renderer cleanu
     await new Promise<void>((r) => gateway.server.close(() => r()));
   }
 });
+
+it("a cleaned-up historical match does not block teaching, and teaching prevents background practice mutations", async () => {
+  const security = await import("./security"), { createPlayerServer } = await import("./player-server");
+  const host: any = { mode: "live", league: { connected: true }, session: { id: crypto.randomUUID(), phase: "canceled", setup: { player: "Yasuo" }, cleanup: { host: { phase: "left" }, player: { phase: "left" } } } };
+  const remote = vi.spyOn(security, "remoteCall").mockImplementation(async () => host);
+  const cleanup = vi.fn(async () => ({ phase: "left" as const })), prepareChampion = vi.fn();
+  let localActive = false;
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: join(root, "teaching-practice-boundary"),
+    playerLeague: { cleanup, prepareChampion, join: async () => {} },
+    localMatchActive: () => localActive,
+  });
+  const url = `http://127.0.0.1:${(gateway.server.address() as any).port}`;
+  const headers = { "X-101-Client": "protocol-v1", "Content-Type": "application/json" };
+  try {
+    await fetch(url + "/api/pair", { method: "POST", headers, body: JSON.stringify({ code: "101pair-" + Buffer.from(JSON.stringify(pair)).toString("base64url") }) });
+    await fetch(url + "/api/connection", { headers });
+    expect(await gateway.practiceActive()).toBe(false);
+    localActive = true;
+    host.session.cleanup.player.phase = "pending";
+    await fetch(url + "/api/connection", { headers });
+    expect(cleanup).not.toHaveBeenCalled();
+    host.session.phase = "champion_select";
+    await fetch(url + "/api/connection", { headers });
+    expect(prepareChampion).not.toHaveBeenCalled();
+    expect(await gateway.canRestart()).toBe(false);
+    for (const path of ["/api/v1/sessions", "/api/player/join-lobby", "/api/player/open-league"]) {
+      const response = await fetch(url + path, { method: "POST", headers, body: "{}" });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "TEACHING_ACTIVE" });
+    }
+  } finally {
+    remote.mockRestore();
+    await new Promise<void>(r => gateway.server.close(() => r()));
+  }
+});
+
+it("Windows teaching does not require an online Mac, while a known active practice remains blocked", async () => {
+  const security = await import("./security"), { createPlayerServer } = await import("./player-server");
+  const host: any = { mode: "live", league: { connected: true }, session: undefined };
+  const remote = vi.spyOn(security, "remoteCall").mockImplementation(async () => host);
+  const gateway = await createPlayerServer("Player", 0, false, undefined, { dataDir: join(root, "teaching-offline-host") });
+  const url = `http://127.0.0.1:${(gateway.server.address() as any).port}`;
+  const headers = { "X-101-Client": "protocol-v1", "Content-Type": "application/json" };
+  try {
+    await fetch(url + "/api/pair", { method: "POST", headers, body: JSON.stringify({ code: "101pair-" + Buffer.from(JSON.stringify(pair)).toString("base64url") }) });
+    expect(await gateway.practiceActive()).toBe(false);
+    remote.mockRejectedValue(new Error("Mac offline"));
+    expect(await gateway.practiceActive()).toBe(false);
+    expect(await gateway.canRestart()).toBe(false);
+    remote.mockImplementation(async () => host);
+    host.session = { id: crypto.randomUUID(), phase: "waiting_for_player" };
+    expect(await gateway.practiceActive()).toBe(true);
+    remote.mockRejectedValue(new Error("Mac offline"));
+    expect(await gateway.practiceActive()).toBe(true);
+  } finally {
+    remote.mockRestore();
+    await new Promise<void>(r => gateway.server.close(() => r()));
+  }
+});

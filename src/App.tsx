@@ -581,6 +581,7 @@ export default function App() {
                 connection.playerAccount?.phase === "checking"
               }
               onOpenLeague={() => controller.openLeague()}
+              champions={connection.playerAccount?.champions}
             />
           ) : (
             <>
