@@ -83,6 +83,30 @@ export const playerSelectionSchema = z.discriminatedUnion("phase", [
     .strict(),
 ]);
 export type PlayerSelection = z.infer<typeof playerSelectionSchema>;
+export const cleanupStateSchema = z
+  .object({
+    phase: z.enum(["pending", "left", "error"]),
+    httpStatus: z.number().int().min(0).max(599).optional(),
+    operation: z
+      .enum([
+        "lobby_leave",
+        "champion_select_quit",
+        "game_exit",
+        "return_lobby",
+      ])
+      .optional(),
+    code: z
+      .enum([
+        "CLEANUP_OFFLINE",
+        "CLEANUP_CONTEXT",
+        "CLEANUP_UNSUPPORTED",
+        "CLEANUP_REJECTED",
+        "CLEANUP_UNCERTAIN",
+      ])
+      .optional(),
+  })
+  .strict();
+export type CleanupState = z.infer<typeof cleanupStateSchema>;
 export interface ChampionInventory {
   phase: "ready" | "loading" | "unavailable";
   owned: Setup["player"][];
@@ -116,6 +140,7 @@ export interface PregameStatus {
   keystone?: string;
   runesVerified?: boolean;
   runeTemporary?: boolean;
+  runeIssue?: "unavailable" | "invalid" | "styles" | "perks" | "none";
   gameId?: number;
   lanePreference?: "applied" | "unsupported";
   error?: string;
@@ -151,6 +176,9 @@ export interface Session {
   privateConfirmed: boolean;
   verified: boolean;
   startIssued: boolean;
+  hostRiotId?: string;
+  leagueGameId?: number;
+  cleanup?: { host: CleanupState; player: CleanupState };
   playerSelection?: PlayerSelection;
   message: string;
   error?: string;

@@ -915,3 +915,77 @@ it("sends only local verified lock reports internally and never forwards Ready a
     await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
   }
 });
+it("coalesces Windows cleanup, reports it internally and refuses renderer cleanup spoofing", async () => {
+  const security = await import("./security"),
+    { createPlayerServer } = await import("./player-server");
+  const id = crypto.randomUUID();
+  const host: any = {
+    mode: "live",
+    league: { connected: true },
+    session: {
+      id,
+      phase: "failed",
+      setup: { player: "Yasuo" },
+      cleanup: { host: { phase: "left" }, player: { phase: "pending" } },
+    },
+  };
+  const reports: any[] = [];
+  const remote = vi
+    .spyOn(security, "remoteCall")
+    .mockImplementation(async (_p, path, _m, body) => {
+      if (path.endsWith("/player-cleanup")) {
+        reports.push(body);
+        host.session.cleanup.player = body;
+      }
+      return path === "/v1/status" ? host : host.session;
+    });
+  let release!: (v: any) => void;
+  const cleanup = vi.fn(
+    () =>
+      new Promise<any>((r) => {
+        release = r;
+      }),
+  );
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: root,
+    playerLeague: { cleanup, join: async () => {} },
+  });
+  const url = `http://127.0.0.1:${(gateway.server.address() as any).port}`;
+  const headers = {
+    "X-101-Client": "protocol-v1",
+    "Content-Type": "application/json",
+  };
+  const get = () => fetch(url + "/api/connection", { headers });
+  try {
+    await fetch(url + "/api/pair", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        code:
+          "101pair-" + Buffer.from(JSON.stringify(pair)).toString("base64url"),
+      }),
+    });
+    await Promise.all([get(), get(), get()]);
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(await gateway.canRestart()).toBe(false);
+    release({ phase: "left" });
+    await vi.waitFor(() => expect(reports).toHaveLength(1));
+    await get();
+    await get();
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(
+      (
+        await fetch(url + `/api/v1/sessions/${id}/player-cleanup`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ phase: "left" }),
+        })
+      ).status,
+    ).toBe(404);
+    expect(reports).toEqual([{ phase: "left" }]);
+    expect(await gateway.canRestart()).toBe(true);
+  } finally {
+    remote.mockRestore();
+    await new Promise<void>((r) => gateway.server.close(() => r()));
+  }
+});

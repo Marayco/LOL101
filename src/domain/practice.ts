@@ -129,7 +129,12 @@ export class PracticeController {
       }
       const session = connection.host?.session;
       if (!session || session.id === this.dismissed) {
-        this.set({ connection });
+        this.set({
+          connection,
+          ...(session && this.state.session?.id === session.id
+            ? { session }
+            : {}),
+        });
         return;
       }
       const phases: Record<Session["phase"], Phase> = {

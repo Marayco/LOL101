@@ -260,7 +260,7 @@ test("mobile layout and keyboard dialogs remain usable", async ({ page }) => {
   await page.keyboard.press("Escape");
   await begin(page);
   await page
-    .getByRole("button", { name: "Cancel coordination", exact: true })
+    .getByRole("button", { name: "Leave session", exact: true })
     .click();
   await page.getByRole("button", { name: "Continue session" }).click();
   await page.getByRole("button", { name: "Finish demo & review" }).click();

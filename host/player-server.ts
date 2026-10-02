@@ -17,6 +17,7 @@ import {
   type HostStatus,
   type PlayerAccount,
   playerSelectionSchema,
+  cleanupStateSchema,
 } from "../shared/protocol";
 /** Loopback-only UI gateway: browser never handles an LCU secret or sends requests to League. */
 export async function createPlayerServer(
@@ -170,6 +171,7 @@ export async function createPlayerServer(
             pregamePhase: pregame.phase,
             runesVerified: pregame.runesVerified,
             runeTemporary: pregame.runeTemporary,
+            runeIssue: pregame.runeIssue,
             lanePreference: pregame.lanePreference,
             keystone: pregame.keystone as DiagnosticEvent["keystone"],
             ...(pregame.errorCode
@@ -233,6 +235,79 @@ export async function createPlayerServer(
         selecting = undefined;
       });
   };
+  let cleaning: Promise<void> | undefined;
+  const cleanupPlayer = (host: HostStatus) => {
+    if (
+      role !== "Player" ||
+      !options.playerLeague?.cleanup ||
+      !pairing ||
+      closed ||
+      restarting ||
+      cleaning ||
+      selecting ||
+      joining ||
+      host.mode !== "live" ||
+      !host.session?.cleanup ||
+      !["failed", "canceled"].includes(host.session.phase) ||
+      host.session.cleanup.player.phase === "left"
+    )
+      return;
+    const trusted = pairing,
+      generation = pairingGeneration,
+      id = host.session.id;
+    cleaning = options.playerLeague
+      .cleanup(host, async () => {
+        if (closed || pairing !== trusted || pairingGeneration !== generation)
+          throw new ProtocolError("CLEANUP_CONTEXT", "Connection changed.");
+        return remoteCall<HostStatus>(trusted, "/v1/status");
+      })
+      .then(async (result) => {
+        const state = cleanupStateSchema.parse(result);
+        if (closed || pairing !== trusted || pairingGeneration !== generation)
+          return;
+        const fresh = await remoteCall<HostStatus>(trusted, "/v1/status");
+        if (
+          fresh.session?.id !== id ||
+          !["failed", "canceled"].includes(fresh.session.phase)
+        )
+          return;
+        if (
+          JSON.stringify(fresh.session.cleanup?.player) !==
+          JSON.stringify(state)
+        ) {
+          record({
+            event: "session_cleanup",
+            side: "player",
+            cleanupPhase: state.phase,
+            cleanupOperation: state.operation,
+            ...(state.code
+              ? diagnosticError({
+                  code: state.code,
+                  httpStatus: state.httpStatus,
+                })
+              : {}),
+          });
+          await remoteCall(
+            trusted,
+            `/v1/sessions/${id}/player-cleanup`,
+            "POST",
+            state,
+          );
+        }
+        if (state.phase === "left")
+          playerLeague = { sessionId: id, phase: "idle" };
+      })
+      .catch((error) =>
+        record({
+          event: "request_failed",
+          operation: "cancel",
+          ...diagnosticError(error),
+        }),
+      )
+      .finally(() => {
+        cleaning = undefined;
+      });
+  };
   const observe = (status: ConnectionStatus) => {
     const data = {
       paired: status.paired,
@@ -257,6 +332,22 @@ export async function createPlayerServer(
     }
     const session = status.host?.session;
     const bot = status.host?.league.pregame;
+    const hostCleanup = session?.cleanup?.host;
+    if (hostCleanup && JSON.stringify(hostCleanup) !== lastHostCleanup) {
+      record({
+        event: "session_cleanup",
+        side: "host",
+        cleanupPhase: hostCleanup.phase,
+        cleanupOperation: hostCleanup.operation,
+        ...(hostCleanup.code
+          ? diagnosticError({
+              code: hostCleanup.code,
+              httpStatus: hostCleanup.httpStatus,
+            })
+          : {}),
+      });
+      lastHostCleanup = JSON.stringify(hostCleanup);
+    }
     if (bot && JSON.stringify(bot) !== lastBotPregame) {
       record({
         event: "pregame_setup",
@@ -267,6 +358,7 @@ export async function createPlayerServer(
         pregamePhase: bot.phase,
         runesVerified: bot.runesVerified,
         runeTemporary: bot.runeTemporary,
+        runeIssue: bot.runeIssue,
         lanePreference: bot.lanePreference,
         keystone: bot.keystone as DiagnosticEvent["keystone"],
         ...(bot.errorCode
@@ -309,6 +401,7 @@ export async function createPlayerServer(
     lastSession = sessionKey;
   };
   let lastBotPregame: string | undefined;
+  let lastHostCleanup: string | undefined;
   let pairing: Pairing | undefined =
     role === "Bot Host"
       ? makePairing(operatorUrl, true)
@@ -520,7 +613,10 @@ export async function createPlayerServer(
               }
             if (role === "Player") {
               void checkAccount();
-              if (status.host) selectChampion(status.host);
+              if (status.host) {
+                selectChampion(status.host);
+                cleanupPlayer(status.host);
+              }
               status.playerLeague = playerLeague;
               status.playerAccount = playerAccount;
             }
@@ -858,6 +954,7 @@ export async function createPlayerServer(
         joining ||
         openingLeague ||
         selecting ||
+        cleaning ||
         restarting
       )
         return false;

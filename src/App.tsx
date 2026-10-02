@@ -491,6 +491,17 @@ export default function App() {
             </div>
           </div>
           <ConnectionStrip state={state} />
+          {session?.cleanup &&
+            (session.cleanup.host.phase !== "left" ||
+              session.cleanup.player.phase !== "left") && (
+              <div className="notice" role="status">
+                <Clock3 size={17} />
+                {session.cleanup.host.phase === "error" ||
+                session.cleanup.player.phase === "error"
+                  ? `League could not leave the private session (${session.cleanup.host.code ?? session.cleanup.player.code}). Leave the private lobby in League; 101 will verify and recover automatically.`
+                  : "Leaving the private session on both computers…"}
+              </div>
+            )}
           {!operator && <Stepper phase={phase} />}
           {(state.notice || connection.error) && (
             <div className="notice" role="status">
@@ -920,7 +931,7 @@ export default function App() {
                         onClick={() => setStop(true)}
                       >
                         <Square size={14} />
-                        Cancel coordination
+                        Leave session
                       </button>
                     </div>
                   </section>
@@ -1051,7 +1062,7 @@ export default function App() {
         <Dialog title="Cancel this session?" onClose={() => setStop(false)}>
           <p className="dialog-copy">
             {mode === "live"
-              ? "This cancels 101 coordination. It will not leave or stop your real League match."
+              ? "This leaves the private League session on both computers."
               : "End this demo session and return to setup."}
           </p>
           <div className="stop-actions">

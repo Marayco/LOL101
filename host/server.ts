@@ -12,6 +12,7 @@ import {
   sessionRequestSchema,
   ProtocolError,
   playerSelectionSchema,
+  cleanupStateSchema,
 } from "../shared/protocol";
 import { HostEngine, type Journal } from "./engine";
 import { SimulatedLeagueAdapter } from "./adapters/simulated";
@@ -98,6 +99,19 @@ export async function createHost(
           const selectionRoute = path.match(
             /^\/v1\/sessions\/([a-f0-9-]{36})\/player-selection$/,
           );
+          const cleanupRoute = path.match(
+            /^\/v1\/sessions\/([a-f0-9-]{36})\/player-cleanup$/,
+          );
+          if (req.method === "POST" && cleanupRoute) {
+            json(
+              res,
+              await engine.reportPlayerCleanup(
+                cleanupRoute[1],
+                cleanupStateSchema.parse(await body(req)),
+              ),
+            );
+            return;
+          }
           if (req.method === "POST" && selectionRoute) {
             json(
               res,

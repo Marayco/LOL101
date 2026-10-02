@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { privateLobbyName, HostEngine, type Journal } from "./engine";
 import { SimulatedLeagueAdapter } from "./adapters/simulated";
-import type { Session, SessionRequest } from "../shared/protocol";
+import type {
+  Session,
+  SessionRequest,
+  CleanupState,
+  LeagueObservation,
+} from "../shared/protocol";
+import type { LeagueAdapter } from "./adapters/types";
 let now: number, adapter: SimulatedLeagueAdapter, engine: HostEngine;
 const request = (): SessionRequest => ({
   requestId: randomUUID(),
@@ -31,6 +37,107 @@ beforeEach(async () => {
   adapter = new SimulatedLeagueAdapter(() => now);
   engine = new HostEngine(adapter, "host", undefined, undefined, () => now);
   await engine.tick();
+});
+it("holds new requests until both computers leave, then automatically releases recovery without a Mac click", async () => {
+  const observation: LeagueObservation = {
+    connected: true,
+    idle: true,
+    phase: "None",
+    vexAvailable: true,
+    hostRiotId: "Host#101",
+    capabilities: {
+      observe: true,
+      createLobby: true,
+      startLobby: true,
+      championSelect: true,
+      combatAI: false,
+    },
+  };
+  const cleanup = vi.fn(async (): Promise<CleanupState> => ({ phase: "left" }));
+  const live: LeagueAdapter = {
+    mode: "live",
+    observe: async () => observation,
+    prepare: async () => {},
+    start: async () => {},
+    cancel: async () => {},
+    cleanup,
+  };
+  const e = new HostEngine(live, "host");
+  await e.tick();
+  const s = await e.request(request());
+  const cancel = cmd(s);
+  await Promise.all([
+    e.command(s.id, "cancel", cancel),
+    e.command(s.id, "cancel", cancel),
+  ]);
+  expect(cleanup).toHaveBeenCalledOnce();
+  expect(e.status()).toMatchObject({
+    ready: false,
+    recoveryRequired: true,
+    session: {
+      cleanup: { host: { phase: "left" }, player: { phase: "pending" } },
+    },
+  });
+  await expect(e.request(request())).rejects.toMatchObject({
+    code: "HOST_NOT_READY",
+  });
+  await e.reportPlayerCleanup(s.id, {
+    phase: "pending",
+    code: "CLEANUP_OFFLINE",
+  });
+  await e.tick();
+  expect(e.status().ready).toBe(false);
+  await e.reportPlayerCleanup(s.id, { phase: "left" });
+  expect(e.status()).toMatchObject({ ready: true, recoveryRequired: false });
+  const next = await e.request(request());
+  expect(next.id).not.toBe(s.id);
+  await expect(
+    e.reportPlayerCleanup(s.id, { phase: "left" }),
+  ).rejects.toMatchObject({ code: "CLEANUP_CONTEXT" });
+});
+it("resumes failed-session cleanup after restart and keeps retrying an unavailable Mac safely", async () => {
+  const cleanup = vi.fn(async (): Promise<CleanupState> => ({
+    phase: "pending",
+    code: "CLEANUP_OFFLINE",
+  }));
+  const live: LeagueAdapter = {
+    mode: "live",
+    observe: async () => ({
+      connected: true,
+      idle: true,
+      phase: "None",
+      vexAvailable: true,
+      hostRiotId: "Host#101",
+      capabilities: {
+        observe: true,
+        createLobby: true,
+        startLobby: true,
+        championSelect: true,
+        combatAI: false,
+      },
+    }),
+    prepare: async () => {},
+    start: async () => {},
+    cancel: async () => {},
+    cleanup,
+  };
+  const e = new HostEngine(live, "host");
+  await e.tick();
+  const s = await e.request(request());
+  await e.command(s.id, "cancel", cmd(s));
+  const restarted = new HostEngine(live, "host", undefined, {
+    sessions: [e.status().session!],
+    available: true,
+    recoveryRequired: true,
+  });
+  await restarted.tick();
+  expect(cleanup).toHaveBeenCalledTimes(2);
+  cleanup.mockResolvedValue({ phase: "left" });
+  await restarted.reportPlayerCleanup(s.id, { phase: "left" });
+  expect(restarted.status()).toMatchObject({
+    ready: true,
+    recoveryRequired: false,
+  });
 });
 it("deduplicates concurrent requests, rejects changed payload and blocks a second active session", async () => {
   const r = request();

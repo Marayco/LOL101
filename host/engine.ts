@@ -8,6 +8,7 @@ import {
   type HostStatus,
   type LeagueObservation,
   type PlayerSelection,
+  type CleanupState,
 } from "../shared/protocol";
 import { practiceLobby } from "./lobby-policy";
 import type { LeagueAdapter } from "./adapters/types";
@@ -88,6 +89,45 @@ export class HostEngine {
     s.message = message;
     s.updatedAt = this.now();
     s.revision++;
+    if (["canceled", "failed"].includes(phase) && this.adapter.cleanup) {
+      s.playerReady = false;
+      s.hostReady = false;
+      s.cleanup ??= {
+        host: { phase: "pending" },
+        player: { phase: "pending" },
+      };
+      this.recoveryRequired = true;
+    }
+    this.persist();
+  }
+  private async cleanupSession(s: Session) {
+    if (!this.adapter.cleanup || !["failed", "canceled"].includes(s.phase))
+      return;
+    s.cleanup ??= { host: { phase: "pending" }, player: { phase: "pending" } };
+    if (s.cleanup.host.phase !== "left") {
+      let state: CleanupState;
+      try {
+        state = await this.adapter.cleanup(s);
+      } catch {
+        state = { phase: "pending", code: "CLEANUP_OFFLINE" };
+      }
+      if (JSON.stringify(state) !== JSON.stringify(s.cleanup.host)) {
+        s.cleanup.host = state;
+        s.revision++;
+      }
+      this.observation = await this.adapter.observe(s);
+    }
+    if (
+      s.cleanup.host.phase === "left" &&
+      s.cleanup.player.phase === "left" &&
+      this.observation.connected &&
+      this.observation.idle
+    ) {
+      this.recoveryRequired = false;
+      if (s.phase === "canceled")
+        s.message =
+          "Session canceled. Both computers left the private session.";
+    }
     this.persist();
   }
   status(touch = false): HostStatus {
@@ -106,7 +146,11 @@ export class HostEngine {
         this.observation.vexAvailable &&
         this.observation.idle &&
         !this.recoveryRequired &&
-        (!session || terminal(session.phase)),
+        (!session ||
+          (terminal(session.phase) &&
+            (!session.cleanup ||
+              (session.cleanup.host.phase === "left" &&
+                session.cleanup.player.phase === "left")))),
       recoveryRequired: this.recoveryRequired,
       session: session
         ? {
@@ -195,6 +239,7 @@ export class HostEngine {
         privateConfirmed: this.adapter.mode === "demo",
         verified: false,
         startIssued: false,
+        hostRiotId: this.observation.hostRiotId,
         message: "Session requested.",
         commandIds: [],
       };
@@ -260,6 +305,7 @@ export class HostEngine {
             "TERMINAL_SESSION",
             "This session has ended.",
           );
+        await this.cleanupSession(s);
       } else if (kind === "cancel") {
         const inMatch = [
           "starting",
@@ -272,11 +318,14 @@ export class HostEngine {
         this.change(
           s,
           "canceled",
-          inMatch && this.adapter.mode === "live"
-            ? "Coordination canceled. The League match is not stopped."
-            : "Session canceled.",
+          this.adapter.cleanup
+            ? "Leaving the private League session on both computers."
+            : inMatch && this.adapter.mode === "live"
+              ? "Coordination canceled. The League match is not stopped."
+              : "Session canceled.",
         );
-        await this.adapter.cancel(s);
+        if (this.adapter.cleanup) await this.cleanupSession(s);
+        else await this.adapter.cancel(s);
       } else if (kind === "private_lobby") {
         if (s.phase !== "preparing_lobby")
           throw new ProtocolError(
@@ -358,7 +407,7 @@ export class HostEngine {
     });
   }
   reportPlayerSelection(id: string, selection: PlayerSelection) {
-    return this.run(() => {
+    return this.run(async () => {
       const s = this.current();
       if (
         !s ||
@@ -399,10 +448,36 @@ export class HostEngine {
             : `Player setup failed (${selection.errorCode}); Vex will not lock.`;
         this.recoveryRequired = true;
         this.change(s, "failed", s.error);
+        await this.cleanupSession(s);
       } else {
         s.revision++;
         this.persist();
       }
+      return structuredClone(s);
+    });
+  }
+  reportPlayerCleanup(id: string, cleanup: CleanupState) {
+    return this.run(async () => {
+      const s = this.current();
+      if (
+        !s ||
+        s.id !== id ||
+        !["failed", "canceled"].includes(s.phase) ||
+        !this.adapter.cleanup
+      )
+        throw new ProtocolError(
+          "CLEANUP_CONTEXT",
+          "Cleanup does not belong to the current ended session.",
+        );
+      s.cleanup ??= {
+        host: { phase: "pending" },
+        player: { phase: "pending" },
+      };
+      if (JSON.stringify(s.cleanup.player) !== JSON.stringify(cleanup)) {
+        s.cleanup.player = cleanup;
+        s.revision++;
+      }
+      await this.cleanupSession(s);
       return structuredClone(s);
     });
   }
@@ -458,7 +533,19 @@ export class HostEngine {
           error: "League observation failed.",
         };
       }
-      if (!s || terminal(s.phase)) return this.status();
+      if (!s) return this.status();
+      if (terminal(s.phase)) {
+        await this.cleanupSession(s);
+        return this.status();
+      }
+      if (
+        s.startIssued &&
+        this.observation.championSelectGameId &&
+        !s.leagueGameId
+      ) {
+        s.leagueGameId = this.observation.championSelectGameId;
+        this.persist();
+      }
       const limit =
         s.phase === "starting"
           ? 120000
