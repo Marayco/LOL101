@@ -1,16 +1,9 @@
-export const championIds: Record<string, number> = {
-  Vex: 711,
-  Irelia: 39,
-  Darius: 122,
-  Garen: 86,
-  Fiora: 114,
-  Ahri: 103,
-  Yasuo: 157,
-  Lux: 99,
-  Zed: 238,
-  Caitlyn: 51,
-  Ashe: 22,
-  Jinx: 222,
-  Thresh: 412,
-  Leona: 89,
-};
+import roster from "./champions.json";
+export const championIds: Record<string, number> = Object.fromEntries(
+  roster.champions.map((c) => [c.id, c.key]),
+);
+export const championKeys = roster.champions.map((c) => c.id) as [
+  string,
+  ...string[],
+];
+export const championDetails = roster.champions;

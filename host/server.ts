@@ -17,6 +17,7 @@ import {
 import { HostEngine, type Journal } from "./engine";
 import { SimulatedLeagueAdapter } from "./adapters/simulated";
 import { LiveLeagueAdapter } from "./adapters/league";
+import type { LeagueAdapter } from "./adapters/types";
 import { writePrivate } from "./config";
 import { startDiscoveryResponder } from "./discovery";
 import { X509Certificate } from "node:crypto";
@@ -34,7 +35,7 @@ export async function createHost(
     const journal = existsSync(stateFile)
       ? (JSON.parse(readFileSync(stateFile, "utf8")) as Journal)
       : undefined;
-    const adapter =
+    const adapter: LeagueAdapter =
       mode === "demo" ? new SimulatedLeagueAdapter() : new LiveLeagueAdapter();
     const engine = new HostEngine(
       adapter,
@@ -177,6 +178,7 @@ export async function createHost(
         });
     }, 500);
     server.on("close", () => {
+      adapter.close?.();
       clearInterval(timer);
       releaseLock();
     });

@@ -41,6 +41,7 @@ import {
 import { terminal, type PregameStatus } from "../shared/protocol";
 import { DesktopUpdates } from "./components/DesktopUpdates";
 import { DesktopDiagnostics } from "./components/DesktopDiagnostics";
+import { TeachVex } from "./components/TeachVex";
 import type { PracticeState } from "./domain/practice";
 const controller = new PracticeController(readSetup());
 const pregameLabel = (state?: PregameStatus) =>
@@ -165,7 +166,7 @@ function Matchup({
           </div>
           <div className="champion-bottom">
             <p>{champion(setup[side]).title}</p>
-            <h2>{setup[side]}</h2>
+            <h2>{champion(setup[side]).name}</h2>
             {onChoose && (
               <button
                 className="change-champion"
@@ -346,6 +347,33 @@ export default function App() {
   const [connect, setConnect] = useState(false);
   const [help, setHelp] = useState(false);
   const [stop, setStop] = useState(false);
+  const [teachingPage, setTeachingPage] = useState(false);
+  const [teachingBusy, setTeachingBusy] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    const poll = async () => {
+      try {
+        const s = await window.desktop101?.teaching.status();
+        if (mounted && s)
+          setTeachingBusy(
+            s.leagueBusy ||
+              [
+                "preparing",
+                "champion_select",
+                "loading",
+                "recording",
+                "saving",
+              ].includes(s.phase),
+          );
+      } catch {}
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 1000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, []);
   useEffect(() => {
     controller.start();
     return () => controller.dispose();
@@ -380,14 +408,17 @@ export default function App() {
       : connection.host?.league.champions;
   const pickerChampions = champions.filter(
     (c) =>
-      c.id.toLowerCase().includes(query.toLowerCase()) &&
+      c.name.toLowerCase().includes(query.toLowerCase()) &&
       (mode !== "live" ||
-        inventory?.available.includes(c.id as PracticeSetup["player"])),
+        (picker === "player"
+          ? inventory?.owned
+          : inventory?.available
+        )?.includes(c.id)),
   );
   const selectedAvailable =
     mode !== "live" ||
     (connection.playerAccount?.champions?.phase === "ready" &&
-      connection.playerAccount.champions.available.includes(setup.player) &&
+      connection.playerAccount.champions.owned.includes(setup.player) &&
       connection.host?.league.champions?.phase === "ready" &&
       connection.host.league.champions.available.includes(setup.opponent));
   const canRequest =
@@ -419,10 +450,25 @@ export default function App() {
         </a>
         <div className="brand-caption">THE LANING LAB</div>
         <div className="nav-label">{connection.role.toUpperCase()}</div>
-        <button className="nav-item selected" onClick={back}>
+        <button
+          className={`nav-item ${teachingPage ? "" : "selected"}`}
+          onClick={() => {
+            setTeachingPage(false);
+            back();
+          }}
+        >
           <Crosshair size={19} />
           {operator ? "Bot Host" : "Practice room"}
         </button>
+        {!operator && (
+          <button
+            className={`nav-item ${teachingPage ? "selected" : ""}`}
+            onClick={() => setTeachingPage(true)}
+          >
+            <Sparkles size={19} />
+            Teach Vex{teachingBusy && <span className="status-dot" />}
+          </button>
+        )}
         <button className="nav-item" onClick={() => setConnect(true)}>
           <Monitor size={19} />
           Connection
@@ -434,7 +480,9 @@ export default function App() {
         <div className="sidebar-bottom">
           <DesktopUpdates
             sessionActive={
-              state.pending || Boolean(session && !terminal(session.phase))
+              teachingBusy ||
+              state.pending ||
+              Boolean(session && !terminal(session.phase))
             }
           />
           <DesktopDiagnostics />
@@ -483,14 +531,18 @@ export default function App() {
         <main>
           <div className="page-heading">
             <h1 id="phase-heading" tabIndex={-1}>
-              {operator ? "Bot Host." : titles[phase]}
+              {operator
+                ? "Bot Host."
+                : teachingPage
+                  ? "Teach Vex."
+                  : titles[phase]}
             </h1>
             <div className="session-format">
               <Clock3 size={17} />
               <span>Summoner’s Rift</span>
             </div>
           </div>
-          <ConnectionStrip state={state} />
+          {!teachingPage && <ConnectionStrip state={state} />}
           {session?.cleanup &&
             (session.cleanup.host.phase !== "left" ||
               session.cleanup.player.phase !== "left") && (
@@ -502,8 +554,8 @@ export default function App() {
                   : "Leaving the private session on both computers…"}
               </div>
             )}
-          {!operator && <Stepper phase={phase} />}
-          {(state.notice || connection.error) && (
+          {!operator && !teachingPage && <Stepper phase={phase} />}
+          {!teachingPage && (state.notice || connection.error) && (
             <div className="notice" role="status">
               <CircleHelp size={17} />
               {state.notice ?? connection.error}
@@ -514,6 +566,22 @@ export default function App() {
           )}
           {operator ? (
             <HostRoom state={state} controller={controller} />
+          ) : teachingPage ? (
+            <TeachVex
+              practiceActive={
+                state.pending || Boolean(session && !terminal(session.phase))
+              }
+              onActive={setTeachingBusy}
+              needsLeague={Boolean(
+                connection.playerAccount &&
+                connection.playerAccount.phase !== "ready",
+              )}
+              opening={
+                connection.playerAccount?.phase === "opening" ||
+                connection.playerAccount?.phase === "checking"
+              }
+              onOpenLeague={() => controller.openLeague()}
+            />
           ) : (
             <>
               {phase === "setup" && (
@@ -589,6 +657,7 @@ export default function App() {
                         {ranks.map((rank) => (
                           <button
                             key={rank}
+                            disabled={rank !== "Iron"}
                             aria-pressed={setup.rank === rank}
                             className={setup.rank === rank ? "active" : ""}
                             onClick={() => controller.updateSetup({ rank })}
@@ -601,7 +670,7 @@ export default function App() {
                       </div>
                       <p className="rank-note">
                         {mode === "live"
-                          ? "Rank presets aren’t calibrated."
+                          ? "Experimental Iron preset."
                           : "Rank presets are simulated."}
                       </p>
                       {connection.playerAccount?.error && (
@@ -636,7 +705,7 @@ export default function App() {
                             ? ["opening", "checking"].includes(
                                 connection.playerAccount?.phase ?? "",
                               )
-                            : !canRequest)
+                            : !canRequest || teachingBusy)
                         }
                         onClick={() =>
                           void (needsLeague
@@ -915,6 +984,12 @@ export default function App() {
                             ? "Simulated gameplay. Review uses sample data."
                             : "Match status comes from the Mac host. Gameplay runs in your Windows League client."}
                         </p>
+                        {mode === "live" &&
+                          connection.host?.league.gameplay && (
+                            <p role="status">
+                              Vex · {connection.host.league.gameplay.detail}
+                            </p>
+                          )}
                       </div>
                       {mode === "demo" && (
                         <button
@@ -993,20 +1068,26 @@ export default function App() {
               <button
                 key={c.id}
                 className={setup[picker] === c.id ? "selected" : ""}
-                aria-label={`Select ${c.id}`}
+                aria-label={`Select ${c.name}`}
                 onClick={() => {
                   controller.updateSetup({ [picker]: c.id });
                   setPicker(null);
                 }}
               >
-                <img src={`/champions/${c.id}-icon.png`} alt="" />
-                <b>{c.id}</b>
+                <img
+                  src={`/champions/${c.id}-icon.png`}
+                  alt=""
+                  loading="lazy"
+                />
+                <b>{c.name}</b>
                 <small>
                   {picker === "opponent"
                     ? c.id === "Vex"
                       ? "Host opponent"
                       : "Demo only"
-                    : c.lanes.join(" · ")}
+                    : mode === "live"
+                      ? "Owned"
+                      : c.tags.join(" · ")}
                 </small>
                 {setup[picker] === c.id && <Check size={15} />}
               </button>
@@ -1052,7 +1133,7 @@ export default function App() {
               <Shield size={20} />
               <p>
                 The simulated host tests the full flow without a real match.
-                Live mode supports Vex only. No combat AI or public matchmaking.
+                Live mode supports Vex at experimental Iron difficulty.
               </p>
             </div>
           </div>

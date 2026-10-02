@@ -18,6 +18,6 @@ it("preserves previous lane and champion choices while removing retired setup fi
     lane: "Mid",
     player: "Lux",
     opponent: "Vex",
-    rank: "Silver",
+    rank: "Iron",
   });
 });

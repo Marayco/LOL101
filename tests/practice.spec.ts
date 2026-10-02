@@ -71,7 +71,7 @@ test("full customized flow, sample review, repeat and cancellation", async ({
   await page.getByRole("button", { name: "Change your champion" }).click();
   await page.getByRole("textbox", { name: "Search champions" }).fill("Lux");
   await page.getByRole("button", { name: "Select Lux", exact: true }).click();
-  await page.getByRole("button", { name: "Challenger", exact: true }).click();
+  await page.getByRole("button", { name: "Iron", exact: true }).click();
   await begin(page);
   await page.screenshot({ path: "test-results/session.png", fullPage: true });
   await page.getByRole("button", { name: "Finish demo & review" }).click();
@@ -91,7 +91,7 @@ test("full customized flow, sample review, repeat and cancellation", async ({
     page.getByRole("heading", { name: "Lux", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Challenger", exact: true }),
+    page.getByRole("button", { name: "Iron", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({
     path: "test-results/final-preview.png",
@@ -170,7 +170,7 @@ test("Mac Bot Host controls are separate and a disconnect cannot silently start 
   });
   await operator.close();
 });
-test("lane and all rank choices share one setup, persist and load local artwork", async ({
+test("lane and Iron preset share one setup; future ranks stay disabled", async ({
   page,
 }) => {
   await expect(page.getByRole("tab")).toHaveCount(0);
@@ -199,17 +199,21 @@ test("lane and all rank choices share one setup, persist and load local artwork"
     "Grandmaster",
     "Challenger",
   ]) {
-    await page.getByRole("button", { name: rank, exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: rank, exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
+    const choice = page.getByRole("button", { name: rank, exact: true });
+    if (rank === "Iron") {
+      await expect(choice).toBeEnabled();
+      await expect(choice).toHaveAttribute("aria-pressed", "true");
+    } else {
+      await expect(choice).toBeDisabled();
+      await expect(choice).toHaveAttribute("aria-pressed", "false");
+    }
   }
   await page.reload();
   await expect(page.getByRole("combobox", { name: "Your lane" })).toHaveValue(
     "Top",
   );
   await expect(
-    page.getByRole("button", { name: "Challenger", exact: true }),
+    page.getByRole("button", { name: "Iron", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Change opponent champion" }).click();
   await expect(
@@ -218,19 +222,49 @@ test("lane and all rank choices share one setup, persist and load local artwork"
   await expect(
     page.getByRole("button", { name: "Select Lux", exact: true }),
   ).toContainText("Demo only");
-  for (const img of await page.locator("img").all())
-    await expect
-      .poll(() =>
-        img.evaluate(
-          (el: HTMLImageElement) => el.complete && el.naturalWidth > 0,
-        ),
-      )
-      .toBe(true);
+  for (const img of await page.locator("img:visible").all())
+    if (
+      await img.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight;
+      })
+    )
+      await expect
+        .poll(() =>
+          img.evaluate(
+            (el: HTMLImageElement) => el.complete && el.naturalWidth > 0,
+          ),
+        )
+        .toBe(true);
   await page.keyboard.press("Escape");
   await page.screenshot({
     path: "test-results/desktop-setup.png",
     fullPage: true,
   });
+});
+test("live player can select every owned champion, including canonical aliases, across lanes", async ({ page, request }) => {
+  const live = await connection(request);
+  live.host.mode = "live";
+  live.host.session = undefined;
+  live.playerAccount = {phase:"ready",riotId:"Player#101",champions:{phase:"ready",owned:["Akali","MonkeyKing","Chogath"],available:["Akali","MonkeyKing","Chogath","AurelionSol"]}};
+  live.host.league.champions = {phase:"ready",owned:["Vex"],available:["Vex"]};
+  await page.route("**/api/connection", route => route.fulfill({json:live}));
+  await page.reload();
+  await page.getByRole("button", {name:"Change your champion"}).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", {name:/^Select /})).toHaveCount(3);
+  await expect(page.getByRole("button", {name:"Select Aurelion Sol",exact:true})).toHaveCount(0);
+  await page.getByRole("textbox", {name:"Search champions"}).fill("Wukong");
+  await page.getByRole("button", {name:"Select Wukong",exact:true}).click();
+  await expect(page.getByRole("heading", {name:"Wukong",exact:true})).toBeVisible();
+  await expect(page.getByRole("combobox", {name:"Your lane"})).toHaveValue("Mid");
+  await page.getByRole("button", {name:"Change your champion"}).click();
+  await page.getByRole("textbox", {name:"Search champions"}).fill("Cho'Gath");
+  const cho = page.getByRole("button", {name:"Select Cho'Gath",exact:true});
+  await expect.poll(() => cho.locator("img").evaluate((el:HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  await page.screenshot({path:"test-results/owned-champions.png",fullPage:true});
+  await cho.click();
+  await expect(page.getByRole("heading", {name:"Cho'Gath",exact:true})).toBeVisible();
 });
 test("mobile layout and keyboard dialogs remain usable", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

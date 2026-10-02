@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { championKeys } from "./champion-ids";
 export const PROTOCOL_VERSION = 1;
 export const laneSchema = z.enum(["Top", "Mid", "Bottom", "Support"]);
 export const rankSchema = z.enum([
@@ -13,22 +14,7 @@ export const rankSchema = z.enum([
   "Grandmaster",
   "Challenger",
 ]);
-export const championSchema = z.enum([
-  "Vex",
-  "Irelia",
-  "Darius",
-  "Garen",
-  "Fiora",
-  "Ahri",
-  "Yasuo",
-  "Lux",
-  "Zed",
-  "Caitlyn",
-  "Ashe",
-  "Jinx",
-  "Thresh",
-  "Leona",
-]);
+export const championSchema = z.enum(championKeys);
 export const setupSchema = z
   .object({
     lane: laneSchema,
@@ -215,15 +201,85 @@ export interface LeagueObservation {
   };
   selectedChampions?: Participant[];
   pregame?: PregameStatus;
+  gameplay?: BotGameplayStatus;
   error?: string;
   capabilities: {
     observe: boolean;
     createLobby: boolean;
     startLobby: boolean;
     championSelect: boolean;
-    combatAI: false;
+    combatAI: boolean;
   };
 }
+export const botGameplaySchema = z
+  .object({
+    phase: z.enum([
+      "idle",
+      "waiting",
+      "unavailable",
+      "paused",
+      "dead",
+      "leveling",
+      "shopping",
+      "recovering",
+      "walking_mid",
+      "retreating",
+      "recalling",
+      "trading",
+      "spacing",
+      "farming",
+    ]),
+    detail: z.string().max(180),
+    profile: z.literal("Iron").optional(),
+    permissions: z
+      .object({ accessibility: z.boolean(), screenRecording: z.boolean() })
+      .optional(),
+    errorCode: z
+      .enum([
+        "BOT_PLATFORM",
+        "BOT_DEPENDENCIES",
+        "BOT_PERMISSIONS",
+        "BOT_FOCUS",
+        "BOT_GAME_PAUSED",
+        "BOT_VISION",
+        "BOT_OBSERVATION",
+        "BOT_SHOP_UNVERIFIED",
+        "BOT_RUNTIME",
+      ])
+      .optional(),
+    health: z.number().min(0).max(100).optional(),
+    mana: z.number().min(0).max(100).optional(),
+    cs: z.number().int().nonnegative().optional(),
+    gold: z.number().nonnegative().optional(),
+    items: z.array(z.string().max(80)).max(7).optional(),
+    lastAction: z
+      .enum([
+        "move_map",
+        "move_screen",
+        "attack",
+        "cast",
+        "upgrade",
+        "recall",
+        "item",
+        "buy",
+      ])
+      .nullable()
+      .optional(),
+    visionConfidence: z.number().min(0).max(1).optional(),
+    captureFps: z.number().min(0).max(60).optional(),
+    perceptionFps: z.number().min(0).max(60).optional(),
+    passive: z
+      .object({
+        doom: z.enum(["ready", "cooling_down", "unknown"]),
+        charge: z.number().min(0).max(1).optional(),
+        gloom: z.literal("unknown"),
+        confidence: z.number().min(0).max(1),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type BotGameplayStatus = z.infer<typeof botGameplaySchema>;
 export interface HostStatus {
   protocolVersion: 1;
   hostId: string;

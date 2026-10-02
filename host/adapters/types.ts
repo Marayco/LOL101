@@ -3,6 +3,7 @@ import type {
   Session,
   PregameStatus,
   CleanupState,
+  BotGameplayStatus,
 } from "../../shared/protocol";
 export interface LeagueAdapter {
   readonly mode: "demo" | "live";
@@ -13,6 +14,11 @@ export interface LeagueAdapter {
   cleanup?(session: Session): Promise<CleanupState>;
   prepareChampion?(session: Session): Promise<PregameStatus>;
   prepareReady?(session: Session): Promise<PregameStatus>;
+  control?(
+    session: Session | undefined,
+    allowed: boolean,
+  ): BotGameplayStatus | undefined;
+  close?(): void;
   demoJoin?(session: Session): void;
   demoFinish?(): void;
 }

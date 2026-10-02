@@ -12,7 +12,7 @@ import type { LeagueAdapter } from "./adapters/types";
 let now: number, adapter: SimulatedLeagueAdapter, engine: HostEngine;
 const request = (): SessionRequest => ({
   requestId: randomUUID(),
-  setup: { lane: "Mid", player: "Ahri", opponent: "Vex", rank: "Silver" },
+  setup: { lane: "Mid", player: "Ahri", opponent: "Vex", rank: "Iron" },
   playerRiotId: "Player#101",
 });
 const cmd = (s: Session) => ({ commandId: randomUUID(), revision: s.revision });
@@ -37,6 +37,14 @@ beforeEach(async () => {
   adapter = new SimulatedLeagueAdapter(() => now);
   engine = new HostEngine(adapter, "host", undefined, undefined, () => now);
   await engine.tick();
+});
+it("rejects unimplemented ranks before preparing any lobby", async () => {
+  const prepare = vi.spyOn(adapter,"prepare");
+  for(const rank of ["Bronze","Gold","Challenger"] as const) {
+    await expect(engine.request({...request(),setup:{...request().setup,rank}})).rejects.toMatchObject({code:"IRON_ONLY"});
+  }
+  expect(prepare).not.toHaveBeenCalled();
+  expect(engine.status().session).toBeUndefined();
 });
 it("holds new requests until both computers leave, then automatically releases recovery without a Mac click", async () => {
   const observation: LeagueObservation = {

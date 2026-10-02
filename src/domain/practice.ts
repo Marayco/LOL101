@@ -46,7 +46,7 @@ export class PracticeController {
   ) {
     this.state = {
       phase: "setup",
-      setup: { ...setup },
+      setup: { ...setup, rank: "Iron" },
       elapsed: 0,
       readyRemaining: 15,
       pending: false,
@@ -81,6 +81,7 @@ export class PracticeController {
     this.listeners.clear();
   };
   updateSetup(update: Partial<PracticeSetup>) {
+    if (update.rank && update.rank !== "Iron") return;
     if (this.state.phase === "setup") {
       this.request = undefined;
       this.setupEdited = true;

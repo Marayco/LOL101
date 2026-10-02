@@ -1,9 +1,10 @@
 import http from "node:http";
 import type { PlayerLeague } from "./player-league";
 import { readFileSync, existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join, resolve, extname } from "node:path";
 import { z } from "zod";
+import { botProgressSchema } from "../shared/bot-progress";
 import { remoteCall, validatePairing, type Pairing } from "./security";
 import { makePairing, localRoot, writePrivate } from "./config";
 import { body, json, failure, withinRoot } from "./http";
@@ -32,6 +33,7 @@ export async function createPlayerServer(
     onDiagnostic?: (event: DiagnosticEvent) => void;
     discover?: typeof discoverTrustedHost;
     autoPair?: () => Promise<Pairing | undefined>;
+    localMatchActive?: () => boolean;
   } = {},
 ) {
   const file = join(options.dataDir ?? localRoot, "player", "pairing.json");
@@ -332,6 +334,21 @@ export async function createPlayerServer(
     }
     const session = status.host?.session;
     const bot = status.host?.league.pregame;
+    const gameplay = status.host?.league.gameplay;
+    const gameplayKey = gameplay
+      ? `${gameplay.phase}:${gameplay.errorCode ?? ""}`
+      : "";
+    if (gameplay && gameplayKey !== lastGameplay) {
+      record({
+        event: "bot_state",
+        botPhase: gameplay.phase,
+        botAction: gameplay.lastAction,
+        ...(gameplay.errorCode
+          ? diagnosticError({ code: gameplay.errorCode })
+          : {}),
+      });
+      lastGameplay = gameplayKey;
+    }
     const hostCleanup = session?.cleanup?.host;
     if (hostCleanup && JSON.stringify(hostCleanup) !== lastHostCleanup) {
       record({
@@ -401,6 +418,7 @@ export async function createPlayerServer(
     lastSession = sessionKey;
   };
   let lastBotPregame: string | undefined;
+  let lastGameplay: string | undefined;
   let lastHostCleanup: string | undefined;
   let pairing: Pairing | undefined =
     role === "Bot Host"
@@ -578,6 +596,20 @@ export async function createPlayerServer(
               "Use the local 101 app.",
               403,
             );
+          if (
+            req.method === "POST" &&
+            options.localMatchActive?.() &&
+            [
+              "/api/v1/sessions",
+              "/api/player/join-lobby",
+              "/api/player/open-league",
+            ].includes(path)
+          )
+            throw new ProtocolError(
+              "TEACHING_ACTIVE",
+              "Finish your Vex teaching match first.",
+              409,
+            );
           if (req.method === "GET" && path === "/api/connection") {
             if (!pairing) void enroll();
             let status: ConnectionStatus = {
@@ -622,6 +654,61 @@ export async function createPlayerServer(
             }
             observe(status);
             json(res, status);
+            return;
+          }
+          if (req.method === "GET" && path === "/api/bot/progress") {
+            if (role !== "Bot Host")
+              throw new ProtocolError(
+                "OPERATOR_REQUIRED",
+                "Vex progress is local to the Mac",
+                403,
+              );
+            const file = join(
+              options.dataDir ?? localRoot,
+              "bot",
+              "progress.json",
+            );
+            if (!existsSync(file)) {
+              json(res, { version: 1, matches: [] });
+              return;
+            }
+            if ((await stat(file)).size > 3_000_000)
+              throw new ProtocolError(
+                "INVALID_PROGRESS",
+                "Vex progress file is too large",
+                500,
+              );
+            json(
+              res,
+              botProgressSchema.parse(JSON.parse(await readFile(file, "utf8"))),
+            );
+            return;
+          }
+          if (req.method === "GET" && path === "/api/bot/frame") {
+            if (role !== "Bot Host")
+              throw new ProtocolError(
+                "OPERATOR_REQUIRED",
+                "Game view is local to the Mac",
+                403,
+              );
+            const file = join(options.dataDir ?? localRoot, "bot", "frame.jpg");
+            try {
+              if (Date.now() - (await stat(file)).mtimeMs > 5000)
+                throw new Error("Stale capture");
+              const data = await readFile(file);
+              res.writeHead(200, {
+                "Content-Type": "image/jpeg",
+                "Cache-Control": "no-store",
+                "Content-Length": data.length,
+              });
+              res.end(data);
+            } catch {
+              throw new ProtocolError(
+                "NOT_FOUND",
+                "Vex capture unavailable",
+                404,
+              );
+            }
             return;
           }
           if (req.method === "GET" && path === "/api/pairing-code") {
@@ -865,7 +952,7 @@ export async function createPlayerServer(
                 );
               if (
                 account.champions?.phase !== "ready" ||
-                !account.champions.available.includes(request.setup.player)
+                !account.champions.owned.includes(request.setup.player)
               )
                 throw new ProtocolError(
                   "CHAMPION_UNAVAILABLE",
@@ -902,7 +989,7 @@ export async function createPlayerServer(
           "Content-Type": mime[extname(target)] ?? "application/octet-stream",
           "X-Content-Type-Options": "nosniff",
           "Content-Security-Policy":
-            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
         });
         res.end(content);
       } catch (error) {
@@ -946,6 +1033,27 @@ export async function createPlayerServer(
   });
   return {
     server,
+    async practiceActive() {
+      if (
+        pendingMutations ||
+        joining ||
+        openingLeague ||
+        selecting ||
+        cleaning ||
+        restarting
+      )
+        return true;
+      if (!pairing) return false;
+      try {
+        const host = await remoteCall<HostStatus>(pairing, "/v1/status");
+        return Boolean(
+          host.session &&
+          !["completed", "canceled", "failed"].includes(host.session.phase),
+        );
+      } catch {
+        return true;
+      }
+    },
     // A desktop update may restart only after an authoritative host check.
     // An unreachable paired host is uncertain, rather than safe to restart.
     async canRestart() {
@@ -955,7 +1063,8 @@ export async function createPlayerServer(
         openingLeague ||
         selecting ||
         cleaning ||
-        restarting
+        restarting ||
+        options.localMatchActive?.()
       )
         return false;
       restarting = true;

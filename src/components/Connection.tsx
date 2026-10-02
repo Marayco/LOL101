@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Check, Wifi, X, Server } from "lucide-react";
 import type { PracticeController, PracticeState } from "../domain/practice";
 import { Dialog } from "./Dialog";
+import { BotProgress } from "./BotProgress";
 export function ConnectionStrip({ state }: { state: PracticeState }) {
   const c = state.connection,
     h = c.host;
@@ -155,6 +156,7 @@ export function HostRoom({
 }) {
   const h = state.connection.host,
     s = h?.session;
+  const bot = h?.league.gameplay;
   return (
     <section className="host-room config-body">
       <div className="section-heading">
@@ -215,10 +217,50 @@ export function HostRoom({
         <div>
           <dt>Vex controller</dt>
           <dd>
-            {h?.mode === "demo" ? "Simulated" : "Combat AI not connected"}
+            {h?.mode === "demo"
+              ? "Simulated"
+              : (bot?.phase.replaceAll("_", " ") ?? "Starting")}
           </dd>
         </div>
       </dl>
+      {h?.mode === "live" && bot && (
+        <div className="bot-monitor">
+          <p
+            className={bot.errorCode ? "connection-error" : "manual-steps"}
+            role={bot.errorCode ? "alert" : "status"}
+          >
+            {bot.detail}
+            {bot.errorCode ? ` · ${bot.errorCode}` : ""}
+          </p>
+          {bot.health !== undefined && (
+            <p className="manual-steps">
+              HP {bot.health}% · Mana {bot.mana}% · CS {bot.cs} · Gold{" "}
+              {bot.gold}
+            </p>
+          )}
+          {!!bot.items?.length && (
+            <p className="manual-steps">{bot.items.join(" · ")}</p>
+          )}
+          {bot.captureFps !== undefined && (
+            <p className="manual-steps">
+              Capture {bot.captureFps} FPS · Perception {bot.perceptionFps ?? 0}{" "}
+              FPS
+            </p>
+          )}
+          {bot.passive && (
+            <p className="manual-steps">
+              Fear{" "}
+              {bot.passive.doom === "ready"
+                ? "ready"
+                : bot.passive.doom === "cooling_down"
+                  ? `${Math.round((bot.passive.charge ?? 0) * 100)}% charged`
+                  : "unknown"}
+            </p>
+          )}
+          {s?.phase === "in_game" && <BotFrame />}
+        </div>
+      )}
+      {h?.mode === "live" && <BotProgress />}
       {s && (
         <div className="host-session">
           <h3>
@@ -278,11 +320,52 @@ export function HostRoom({
               className="text-button"
               onClick={() => void controller.cancel()}
             >
-              Cancel coordination
+              Leave session
             </button>
           )}
         </div>
       )}
     </section>
   );
+}
+function BotFrame() {
+  const [frame, setFrame] = useState<string>();
+  useEffect(() => {
+    let disposed = false,
+      current: string | undefined,
+      fetching = false;
+    const refresh = async () => {
+      if (fetching) return;
+      fetching = true;
+      try {
+        const response = await fetch("/api/bot/frame", {
+          headers: { "X-101-Client": "protocol-v1" },
+        });
+        if (!response.ok) {
+          setFrame(undefined);
+          return;
+        }
+        const blob = await response.blob();
+        if (disposed) return;
+        const next = URL.createObjectURL(blob);
+        if (current) URL.revokeObjectURL(current);
+        current = next;
+        setFrame(next);
+      } catch {
+        /* Status contains actionable capture errors. */
+      } finally {
+        fetching = false;
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 2000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      if (current) URL.revokeObjectURL(current);
+    };
+  }, []);
+  return frame ? (
+    <img className="bot-frame" src={frame} alt="Mac Vex game view" />
+  ) : null;
 }

@@ -201,6 +201,11 @@ export class HostEngine {
           "DEMO_ONLY",
           "Vex is the only supported live opponent.",
         );
+      if (request.setup.rank !== "Iron")
+        throw new ProtocolError(
+          "IRON_ONLY",
+          "Only the experimental Iron preset is available.",
+        );
       if (this.adapter.mode === "live" && request.setup.lane !== "Mid")
         throw new ProtocolError(
           "MID_ONLY",
@@ -521,360 +526,384 @@ export class HostEngine {
   }
   tick() {
     return this.run(async () => {
-      const s = this.current();
       try {
-        this.observation = await this.adapter.observe(s);
-      } catch {
-        this.observation = {
-          ...this.observation,
-          connected: false,
-          idle: false,
-          vexAvailable: false,
-          error: "League observation failed.",
-        };
-      }
-      if (!s) return this.status();
-      if (terminal(s.phase)) {
-        await this.cleanupSession(s);
-        return this.status();
-      }
-      if (
-        s.startIssued &&
-        this.observation.championSelectGameId &&
-        !s.leagueGameId
-      ) {
-        s.leagueGameId = this.observation.championSelectGameId;
-        this.persist();
-      }
-      const limit =
-        s.phase === "starting"
-          ? 120000
-          : s.phase === "champion_select"
-            ? 300000
-            : s.phase === "loading"
-              ? 180000
-              : ["preparing_lobby", "waiting_for_player"].includes(s.phase)
-                ? 600000
-                : undefined;
-      if (limit && this.now() - s.updatedAt >= limit) {
-        this.recoveryRequired = s.startIssued;
-        s.errorCode = "SESSION_TIMEOUT";
-        s.error = "Session timed out. Inspect League before requesting again.";
-        this.change(s, "failed", s.error);
-        return this.status();
-      }
-      if (!this.observation.connected) {
-        if (s.startIssued) this.recoveryRequired = true;
-        s.error = this.observation.error ?? "League disconnected.";
-        s.playerReady = false;
-        s.hostReady = false;
-        this.change(s, "failed", s.error);
-        if (this.adapter.mode === "demo") await this.adapter.cancel(s);
-        return this.status();
-      }
-      if (
-        !s.startIssued &&
-        !this.observation.vexAvailable &&
-        this.adapter.mode === "live"
-      ) {
-        s.error = "Vex is no longer available on the host account.";
-        this.change(s, "failed", s.error);
-        return this.status();
-      }
-      if (
-        this.now() - this.playerSeen > 8000 &&
-        s.playerReady &&
-        ["awaiting_ready", "starting"].includes(s.phase)
-      ) {
-        s.playerReady = false;
-        if (!s.startIssued)
-          this.change(
-            s,
-            "awaiting_ready",
-            "Player disconnected. Confirm readiness again after reconnecting.",
-          );
-        else {
-          this.recoveryRequired = true;
-          s.error =
-            "Player disconnected while starting. Inspect League on the Mac.";
-          this.change(s, "failed", s.error);
+        const s = this.current();
+        try {
+          this.observation = await this.adapter.observe(s);
+        } catch {
+          this.observation = {
+            ...this.observation,
+            connected: false,
+            idle: false,
+            vexAvailable: false,
+            error: "League observation failed.",
+          };
         }
-        return this.status();
-      }
-      if (
-        s.phase === "awaiting_ready" &&
-        s.verified &&
-        this.available &&
-        !this.recoveryRequired &&
-        !s.hostReady
-      ) {
-        if (this.adapter.prepareReady) {
-          const setup = await this.adapter.prepareReady(s);
-          this.observation.pregame = setup;
-          if (setup.phase === "error") {
-            s.errorCode = setup.errorCode;
+        if (!s) return this.status();
+        if (terminal(s.phase)) {
+          await this.cleanupSession(s);
+          return this.status();
+        }
+        if (
+          s.startIssued &&
+          this.observation.championSelectGameId &&
+          !s.leagueGameId
+        ) {
+          s.leagueGameId = this.observation.championSelectGameId;
+          this.persist();
+        }
+        const limit =
+          s.phase === "starting"
+            ? 120000
+            : s.phase === "champion_select"
+              ? 300000
+              : s.phase === "loading"
+                ? 180000
+                : ["preparing_lobby", "waiting_for_player"].includes(s.phase)
+                  ? 600000
+                  : undefined;
+        if (limit && this.now() - s.updatedAt >= limit) {
+          this.recoveryRequired = s.startIssued;
+          s.errorCode = "SESSION_TIMEOUT";
+          s.error =
+            "Session timed out. Inspect League before requesting again.";
+          this.change(s, "failed", s.error);
+          return this.status();
+        }
+        if (!this.observation.connected) {
+          if (s.startIssued) this.recoveryRequired = true;
+          s.error = this.observation.error ?? "League disconnected.";
+          s.playerReady = false;
+          s.hostReady = false;
+          this.change(s, "failed", s.error);
+          if (this.adapter.mode === "demo") await this.adapter.cancel(s);
+          return this.status();
+        }
+        if (
+          !s.startIssued &&
+          !this.observation.vexAvailable &&
+          this.adapter.mode === "live"
+        ) {
+          s.error = "Vex is no longer available on the host account.";
+          this.change(s, "failed", s.error);
+          return this.status();
+        }
+        if (
+          this.now() - this.playerSeen > 8000 &&
+          s.playerReady &&
+          ["awaiting_ready", "starting"].includes(s.phase)
+        ) {
+          s.playerReady = false;
+          if (!s.startIssued)
+            this.change(
+              s,
+              "awaiting_ready",
+              "Player disconnected. Confirm readiness again after reconnecting.",
+            );
+          else {
+            this.recoveryRequired = true;
             s.error =
-              setup.error ?? "Vex rune setup failed before champion select.";
+              "Player disconnected while starting. Inspect League on the Mac.";
             this.change(s, "failed", s.error);
-            return this.status();
           }
-          if (setup.runesVerified) {
+          return this.status();
+        }
+        if (
+          s.phase === "awaiting_ready" &&
+          s.verified &&
+          this.available &&
+          !this.recoveryRequired &&
+          !s.hostReady
+        ) {
+          if (this.adapter.prepareReady) {
+            const setup = await this.adapter.prepareReady(s);
+            this.observation.pregame = setup;
+            if (setup.phase === "error") {
+              s.errorCode = setup.errorCode;
+              s.error =
+                setup.error ?? "Vex rune setup failed before champion select.";
+              this.change(s, "failed", s.error);
+              return this.status();
+            }
+            if (setup.runesVerified) {
+              s.hostReady = true;
+              s.revision++;
+              this.persist();
+            }
+          } else {
             s.hostReady = true;
             s.revision++;
             this.persist();
           }
-        } else {
-          s.hostReady = true;
-          s.revision++;
-          this.persist();
         }
-      }
-      if (
-        s.phase === "awaiting_ready" &&
-        this.now() - s.updatedAt >=
-          (this.adapter.mode === "demo" ? 15000 : 120000)
-      ) {
-        s.playerReady = false;
-        s.hostReady = false;
-        this.change(
-          s,
-          "canceled",
-          "Ready check expired. Request another session when ready.",
-        );
-        return this.status();
-      }
-      if (s.phase === "requested") {
-        this.change(
-          s,
-          "preparing_lobby",
-          this.adapter.mode === "live"
-            ? "Creating the private Summoner’s Rift lobby on the Mac."
-            : "Preparing simulated private lobby.",
-        );
-        try {
-          const prepared = await this.adapter.prepare(s);
-          if (prepared?.privateConfirmed === true) {
-            s.privateConfirmed = true;
-            this.persist();
-          }
-        } catch (error) {
-          if (
-            error instanceof ProtocolError &&
-            error.code === "LOBBY_CREATE_UNCERTAIN"
-          )
-            this.recoveryRequired = true;
-          s.error =
-            error instanceof ProtocolError
-              ? error.message
-              : "Lobby preparation failed.";
-          s.errorCode =
-            error instanceof ProtocolError ? error.code : "INTERNAL_ERROR";
-          this.change(s, "failed", s.error);
-        }
-      } else if (
-        [
-          "preparing_lobby",
-          "waiting_for_player",
-          "verifying_lobby",
-          "awaiting_ready",
-        ].includes(s.phase)
-      ) {
         if (
-          this.observation.phase !== "Lobby" &&
-          this.observation.phase !== "None"
+          s.phase === "awaiting_ready" &&
+          this.now() - s.updatedAt >=
+            (this.adapter.mode === "demo" ? 15000 : 120000)
         ) {
-          s.error =
-            "League left the expected lobby before readiness. Inspect the Mac client.";
-          this.recoveryRequired = true;
-          this.change(s, "failed", s.error);
-          return this.status();
-        }
-        const lobby = this.observation.lobby;
-        if (
-          !lobby ||
-          lobby.name !== s.lobby.name ||
-          !lobby.custom ||
-          lobby.mapId !== 11 ||
-          (this.adapter.mode === "live" && !practiceLobby(lobby)) ||
-          !s.privateConfirmed
-        ) {
-          if (s.phase !== "preparing_lobby") {
-            s.error = "The expected private Summoner’s Rift lobby changed.";
-            this.change(s, "failed", s.error);
-          }
-          return this.status();
-        }
-        if (lobby.partyId && s.lobby.partyId !== lobby.partyId) {
-          s.lobby.partyId = lobby.partyId;
-          this.persist();
-        }
-        const changed =
-          JSON.stringify(s.participants) !== JSON.stringify(lobby.participants);
-        s.participants = lobby.participants;
-        if (s.phase === "preparing_lobby")
-          this.change(
-            s,
-            "waiting_for_player",
-            "Join the private lobby from the Windows League client.",
-          );
-        else if (
-          s.phase === "waiting_for_player" &&
-          lobby.participants.length >= 2
-        )
-          this.change(
-            s,
-            "verifying_lobby",
-            "Verifying both accounts and opposite teams.",
-          );
-        else if (s.phase === "verifying_lobby") {
-          if (!this.verify(s, lobby.participants)) {
-            s.error =
-              "Expected exactly the player and host on opposite teams. Correct the lobby and request again.";
-            this.change(s, "failed", s.error);
-          } else {
-            s.verified = true;
-            if (this.adapter.mode === "live") s.confirmedLane = "Mid";
-            s.hostReady =
-              !this.adapter.prepareReady &&
-              this.available &&
-              this.observation.connected &&
-              this.observation.vexAvailable &&
-              !this.recoveryRequired;
-            this.change(
-              s,
-              "awaiting_ready",
-              "Participants verified. Confirm readiness to proceed.",
-            );
-          }
-        } else if (s.phase === "awaiting_ready" && changed) {
-          s.playerSelection = undefined;
           s.playerReady = false;
           s.hostReady = false;
-          s.verified = false;
-          s.confirmedLane = undefined;
           this.change(
             s,
-            "verifying_lobby",
-            "Lobby changed. Readiness cleared; verifying again.",
+            "canceled",
+            "Ready check expired. Request another session when ready.",
           );
+          return this.status();
         }
-      } else if (s.phase === "starting") {
-        // Re-read the participants immediately before issuing the single start intent.
-        const lobby = this.observation.lobby;
-        if (
-          !s.startIssued &&
-          (!s.verified ||
-            !s.privateConfirmed ||
+        if (s.phase === "requested") {
+          this.change(
+            s,
+            "preparing_lobby",
+            this.adapter.mode === "live"
+              ? "Creating the private Summoner’s Rift lobby on the Mac."
+              : "Preparing simulated private lobby.",
+          );
+          try {
+            const prepared = await this.adapter.prepare(s);
+            if (prepared?.privateConfirmed === true) {
+              s.privateConfirmed = true;
+              this.persist();
+            }
+          } catch (error) {
+            if (
+              error instanceof ProtocolError &&
+              error.code === "LOBBY_CREATE_UNCERTAIN"
+            )
+              this.recoveryRequired = true;
+            s.error =
+              error instanceof ProtocolError
+                ? error.message
+                : "Lobby preparation failed.";
+            s.errorCode =
+              error instanceof ProtocolError ? error.code : "INTERNAL_ERROR";
+            this.change(s, "failed", s.error);
+          }
+        } else if (
+          [
+            "preparing_lobby",
+            "waiting_for_player",
+            "verifying_lobby",
+            "awaiting_ready",
+          ].includes(s.phase)
+        ) {
+          if (
+            this.observation.phase !== "Lobby" &&
+            this.observation.phase !== "None"
+          ) {
+            s.error =
+              "League left the expected lobby before readiness. Inspect the Mac client.";
+            this.recoveryRequired = true;
+            this.change(s, "failed", s.error);
+            return this.status();
+          }
+          const lobby = this.observation.lobby;
+          if (
             !lobby ||
             lobby.name !== s.lobby.name ||
             !lobby.custom ||
             lobby.mapId !== 11 ||
-            (this.adapter.mode === "live" &&
-              (!practiceLobby(lobby) ||
-                s.confirmedLane !== "Mid" ||
-                !s.hostReady ||
-                !this.available ||
-                this.observation.phase !== "Lobby")) ||
-            !this.verify(s, lobby.participants))
-        ) {
-          s.error = "Lobby changed before start.";
-          this.change(s, "failed", s.error);
-          return this.status();
-        }
-        if (!s.startIssued) {
-          s.startIssued = true;
-          this.persist(); // Commit before the side effect. Never retry an uncertain start.
-          try {
-            await this.adapter.start(s);
-          } catch (error) {
-            this.recoveryRequired = true;
-            s.errorCode =
-              error instanceof ProtocolError
-                ? error.code
-                : "LOBBY_START_UNCERTAIN";
-            s.error =
-              error instanceof ProtocolError
-                ? error.message
-                : "Start outcome unknown. Inspect the Mac client before retrying.";
-            this.change(s, "failed", s.error);
+            (this.adapter.mode === "live" && !practiceLobby(lobby)) ||
+            !s.privateConfirmed
+          ) {
+            if (s.phase !== "preparing_lobby") {
+              s.error = "The expected private Summoner’s Rift lobby changed.";
+              this.change(s, "failed", s.error);
+            }
+            return this.status();
           }
-        } else if (this.observation.phase === "ChampSelect")
-          this.change(
-            s,
-            "champion_select",
-            "Applying runes and locking the requested champions.",
-          );
-      } else if (s.phase === "champion_select") {
-        if (
-          this.adapter.mode === "live" &&
-          this.now() - this.playerSeen > 8000 &&
-          this.observation.phase === "ChampSelect"
-        )
-          return this.status(); // Hold the last lock until the Player reconnects.
-        if (
-          this.observation.phase === "ChampSelect" &&
-          this.adapter.prepareChampion
-        ) {
-          let pregame;
-          try {
-            pregame = await this.adapter.prepareChampion(s);
-          } catch (error) {
-            pregame = {
-              phase: "error" as const,
-              champion: s.setup.opponent,
-              errorCode:
-                error instanceof ProtocolError ? error.code : "INTERNAL_ERROR",
-              error:
+          if (lobby.partyId && s.lobby.partyId !== lobby.partyId) {
+            s.lobby.partyId = lobby.partyId;
+            this.persist();
+          }
+          const changed =
+            JSON.stringify(s.participants) !==
+            JSON.stringify(lobby.participants);
+          s.participants = lobby.participants;
+          if (s.phase === "preparing_lobby")
+            this.change(
+              s,
+              "waiting_for_player",
+              "Join the private lobby from the Windows League client.",
+            );
+          else if (
+            s.phase === "waiting_for_player" &&
+            lobby.participants.length >= 2
+          )
+            this.change(
+              s,
+              "verifying_lobby",
+              "Verifying both accounts and opposite teams.",
+            );
+          else if (s.phase === "verifying_lobby") {
+            if (!this.verify(s, lobby.participants)) {
+              s.error =
+                "Expected exactly the player and host on opposite teams. Correct the lobby and request again.";
+              this.change(s, "failed", s.error);
+            } else {
+              s.verified = true;
+              if (this.adapter.mode === "live") s.confirmedLane = "Mid";
+              s.hostReady =
+                !this.adapter.prepareReady &&
+                this.available &&
+                this.observation.connected &&
+                this.observation.vexAvailable &&
+                !this.recoveryRequired;
+              this.change(
+                s,
+                "awaiting_ready",
+                "Participants verified. Confirm readiness to proceed.",
+              );
+            }
+          } else if (s.phase === "awaiting_ready" && changed) {
+            s.playerSelection = undefined;
+            s.playerReady = false;
+            s.hostReady = false;
+            s.verified = false;
+            s.confirmedLane = undefined;
+            this.change(
+              s,
+              "verifying_lobby",
+              "Lobby changed. Readiness cleared; verifying again.",
+            );
+          }
+        } else if (s.phase === "starting") {
+          // Re-read the participants immediately before issuing the single start intent.
+          const lobby = this.observation.lobby;
+          if (
+            !s.startIssued &&
+            (!s.verified ||
+              !s.privateConfirmed ||
+              !lobby ||
+              lobby.name !== s.lobby.name ||
+              !lobby.custom ||
+              lobby.mapId !== 11 ||
+              (this.adapter.mode === "live" &&
+                (!practiceLobby(lobby) ||
+                  s.confirmedLane !== "Mid" ||
+                  !s.hostReady ||
+                  !this.available ||
+                  this.observation.phase !== "Lobby")) ||
+              !this.verify(s, lobby.participants))
+          ) {
+            s.error = "Lobby changed before start.";
+            this.change(s, "failed", s.error);
+            return this.status();
+          }
+          if (!s.startIssued) {
+            s.startIssued = true;
+            this.persist(); // Commit before the side effect. Never retry an uncertain start.
+            try {
+              await this.adapter.start(s);
+            } catch (error) {
+              this.recoveryRequired = true;
+              s.errorCode =
+                error instanceof ProtocolError
+                  ? error.code
+                  : "LOBBY_START_UNCERTAIN";
+              s.error =
                 error instanceof ProtocolError
                   ? error.message
-                  : "Automatic champion setup failed.",
-            };
-          }
-          this.observation.pregame = pregame;
-          if (pregame.phase === "error") {
-            s.errorCode = pregame.errorCode;
-            s.error = pregame.error ?? "Automatic champion setup failed.";
-            this.recoveryRequired = true;
+                  : "Start outcome unknown. Inspect the Mac client before retrying.";
+              this.change(s, "failed", s.error);
+            }
+          } else if (this.observation.phase === "ChampSelect")
+            this.change(
+              s,
+              "champion_select",
+              "Applying runes and locking the requested champions.",
+            );
+        } else if (s.phase === "champion_select") {
+          if (
+            this.adapter.mode === "live" &&
+            this.now() - this.playerSeen > 8000 &&
+            this.observation.phase === "ChampSelect"
+          )
+            return this.status(); // Hold the last lock until the Player reconnects.
+          if (
+            this.observation.phase === "ChampSelect" &&
+            this.adapter.prepareChampion
+          ) {
+            let pregame;
+            try {
+              pregame = await this.adapter.prepareChampion(s);
+            } catch (error) {
+              pregame = {
+                phase: "error" as const,
+                champion: s.setup.opponent,
+                errorCode:
+                  error instanceof ProtocolError
+                    ? error.code
+                    : "INTERNAL_ERROR",
+                error:
+                  error instanceof ProtocolError
+                    ? error.message
+                    : "Automatic champion setup failed.",
+              };
+            }
+            this.observation.pregame = pregame;
+            if (pregame.phase === "error") {
+              s.errorCode = pregame.errorCode;
+              s.error = pregame.error ?? "Automatic champion setup failed.";
+              this.recoveryRequired = true;
+              this.change(s, "failed", s.error);
+            }
+          } else if (
+            this.observation.phase === "GameStart" ||
+            this.observation.phase === "InProgress"
+          ) {
+            if (
+              !this.verify(s, this.observation.selectedChampions ?? [], true)
+            ) {
+              this.recoveryRequired = true;
+              s.error =
+                "Champion selection could not be verified: expected Vex and the requested player champion on opposite teams.";
+              this.change(s, "failed", s.error);
+            } else
+              this.change(
+                s,
+                "loading",
+                "Champions verified. League is loading.",
+              );
+          } else if (
+            this.observation.phase === "None" ||
+            this.observation.phase === "Lobby"
+          ) {
+            s.error =
+              "Champion select ended without starting the requested match.";
             this.change(s, "failed", s.error);
           }
         } else if (
-          this.observation.phase === "GameStart" ||
+          s.phase === "loading" &&
           this.observation.phase === "InProgress"
         ) {
-          if (!this.verify(s, this.observation.selectedChampions ?? [], true)) {
+          s.gameStartedAt = this.now();
+          this.change(s, "in_game", "Private match in progress.");
+        } else if (s.phase === "in_game") {
+          s.elapsed = Math.floor(
+            (this.now() - (s.gameStartedAt ?? this.now())) / 1000,
+          );
+          if (this.observation.phase === "EndOfGame")
+            this.change(s, "completed", "Session completed.");
+          else if (this.observation.phase !== "InProgress") {
             this.recoveryRequired = true;
-            s.error =
-              "Champion selection could not be verified: expected Vex and the requested player champion on opposite teams.";
+            s.error = "Unexpected game state. Verify the result on the Mac.";
             this.change(s, "failed", s.error);
-          } else
-            this.change(s, "loading", "Champions verified. League is loading.");
-        } else if (
-          this.observation.phase === "None" ||
-          this.observation.phase === "Lobby"
-        ) {
-          s.error =
-            "Champion select ended without starting the requested match.";
-          this.change(s, "failed", s.error);
+          }
         }
-      } else if (
-        s.phase === "loading" &&
-        this.observation.phase === "InProgress"
-      ) {
-        s.gameStartedAt = this.now();
-        this.change(s, "in_game", "Private match in progress.");
-      } else if (s.phase === "in_game") {
-        s.elapsed = Math.floor(
-          (this.now() - (s.gameStartedAt ?? this.now())) / 1000,
+        return this.status();
+      } finally {
+        const session = this.current();
+        const gameplay = this.adapter.control?.(
+          session,
+          this.available &&
+            !this.recoveryRequired &&
+            this.observation.connected &&
+            this.observation.phase === "InProgress" &&
+            this.playerSeen > 0 &&
+            this.now() - this.playerSeen < 8000,
         );
-        if (this.observation.phase === "EndOfGame")
-          this.change(s, "completed", "Session completed.");
-        else if (this.observation.phase !== "InProgress") {
-          this.recoveryRequired = true;
-          s.error = "Unexpected game state. Verify the result on the Mac.";
-          this.change(s, "failed", s.error);
-        }
+        if (gameplay) this.observation.gameplay = gameplay;
       }
-      return this.status();
     });
   }
 }

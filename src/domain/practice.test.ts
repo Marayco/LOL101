@@ -149,6 +149,6 @@ it("preserves local configuration when an old failed session is observed after s
   expect(controller.getSnapshot().setup).toEqual({
     ...defaultSetup,
     lane: "Top",
-    rank: "Gold",
+    rank: "Iron",
   });
 });

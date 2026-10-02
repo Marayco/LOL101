@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32, posix } from "node:path";
 import { withinRoot } from "./http";
@@ -70,6 +70,28 @@ it("keeps operator controls and arbitrary League operations inaccessible to the 
   await expect(
     remoteCall(pair, "/lol-lobby/v2/lobby", "POST", {}),
   ).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
+});
+it("keeps Vex history on the Mac operator loopback and validates its contents", async () => {
+  const { createPlayerServer } = await import("./player-server");
+  const dataDir=join(root,"progress");mkdirSync(join(dataDir,"bot"),{recursive:true});
+  const file=join(dataDir,"bot/progress.json");
+  writeFileSync(file,JSON.stringify({version:1,matches:[]}));
+  const operator=await createPlayerServer("Bot Host",0,false,pair.url,{dataDir});
+  const player=await createPlayerServer("Player",0,false,undefined,{dataDir:join(root,"progress-player")});
+  const url=(g:typeof operator)=>`http://127.0.0.1:${(g.server.address() as any).port}/api/bot/progress`;
+  const headers={"X-101-Client":"protocol-v1"};
+  try {
+    expect((await fetch(url(player),{headers})).status).toBe(403);
+    expect((await fetch(url(operator))).status).toBe(403);
+    expect((await fetch(url(operator),{headers:{...headers,Origin:"https://foreign.example"}})).status).toBe(403);
+    const valid=await fetch(url(operator),{headers});expect(valid.status).toBe(200);
+    expect(await valid.json()).toEqual({version:1,matches:[]});
+    writeFileSync(file,JSON.stringify({version:1,matches:[],password:"secret"}));
+    const invalid=await fetch(url(operator),{headers});expect(invalid.ok).toBe(false);
+    expect(await invalid.text()).not.toContain("secret");
+  } finally {
+    await Promise.all([operator,player].map(g=>new Promise<void>(r=>g.server.close(()=>r()))));
+  }
 });
 it("rejects malformed payloads before state changes", async () => {
   await expect(
@@ -169,7 +191,7 @@ it("guards desktop restart against an active remote session and freezes new requ
     const response = await post("/api/v1/sessions", {
       requestId: randomUUID(),
       playerRiotId: "Desktop#101",
-      setup: { lane: "Mid", player: "Ahri", opponent: "Vex", rank: "Silver" },
+      setup: { lane: "Mid", player: "Ahri", opponent: "Vex", rank: "Iron" },
     });
     expect(response.status).toBe(200);
     const session = await response.json();
@@ -682,7 +704,7 @@ it("opens League once without pairing and forwards only the detected local accou
     });
     const request = {
       requestId: crypto.randomUUID(),
-      setup: { lane: "Mid", player: "Yasuo", opponent: "Vex", rank: "Silver" },
+      setup: { lane: "Mid", player: "Yasuo", opponent: "Vex", rank: "Iron" },
       playerRiotId: "Wrong#123",
     };
     expect((await post("/api/v1/sessions", request)).status).toBe(200);
