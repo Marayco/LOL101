@@ -12,6 +12,7 @@ import { discoverTrustedHost } from "./discovery";
 import {
   ProtocolError,
   sessionRequestSchema,
+  commandSchema,
   type ConnectionStatus,
   type HostStatus,
   type PlayerAccount,
@@ -43,6 +44,8 @@ export async function createPlayerServer(
     phase: "idle",
   };
   let joining: Promise<void> | undefined;
+  let selecting: Promise<void> | undefined;
+  let lastPregame: string | undefined;
   let playerAccount: PlayerAccount | undefined = options.playerLeague?.account
     ? { phase: "checking" }
     : undefined;
@@ -117,6 +120,80 @@ export async function createPlayerServer(
       /* Diagnostics never break coordination. */
     }
   };
+  const selectChampion = (host: HostStatus) => {
+    if (
+      role !== "Player" ||
+      selecting ||
+      closed ||
+      restarting ||
+      !pairing ||
+      host.mode !== "live" ||
+      host.session?.phase !== "champion_select" ||
+      !options.playerLeague?.prepareChampion
+    )
+      return;
+    const trusted = pairing,
+      generation = pairingGeneration;
+    selecting = options.playerLeague
+      .prepareChampion(host, async () => {
+        if (
+          closed ||
+          restarting ||
+          pairing !== trusted ||
+          pairingGeneration !== generation
+        )
+          throw new ProtocolError(
+            "PREGAME_CONTEXT",
+            "Connection changed. Automatic selection stopped.",
+          );
+        return remoteCall<HostStatus>(trusted, "/v1/status");
+      })
+      .then((pregame) => {
+        if (closed || pairing !== trusted || pairingGeneration !== generation)
+          return;
+        playerLeague = {
+          ...playerLeague,
+          sessionId: host.session!.id,
+          pregame,
+        };
+        const key = JSON.stringify(pregame);
+        if (key !== lastPregame) {
+          record({
+            event:
+              pregame.phase === "error" ? "request_failed" : "pregame_setup",
+            operation: "other",
+            side: "player",
+            champion: pregame.champion,
+            rank: host.session?.setup.rank,
+            errorStep: pregame.errorStep,
+            pregamePhase: pregame.phase,
+            runesVerified: pregame.runesVerified,
+            lanePreference: pregame.lanePreference,
+            keystone: pregame.keystone as DiagnosticEvent["keystone"],
+            ...(pregame.errorCode
+              ? diagnosticError({
+                  code: pregame.errorCode,
+                  httpStatus: pregame.httpStatus,
+                })
+              : {}),
+          });
+          lastPregame = key;
+        }
+      })
+      .catch((error) => {
+        // An offline host pauses automation. Reconnection resumes through the same local state.
+        if (error instanceof ProtocolError && error.code === "PREGAME_OFFLINE")
+          return;
+        record({
+          event: "request_failed",
+          operation: "other",
+          ...diagnosticError(error),
+        });
+      })
+      .finally(() => {
+        selecting = undefined;
+      });
+  };
   const observe = (status: ConnectionStatus) => {
     const data = {
       paired: status.paired,
@@ -140,6 +217,24 @@ export async function createPlayerServer(
       lastConnection = connectionKey;
     }
     const session = status.host?.session;
+    const bot = status.host?.league.pregame;
+    if (bot && JSON.stringify(bot) !== lastBotPregame) {
+      record({
+        event: "pregame_setup",
+        side: "host",
+        champion: bot.champion,
+        rank: session?.setup.rank,
+        errorStep: bot.errorStep,
+        pregamePhase: bot.phase,
+        runesVerified: bot.runesVerified,
+        lanePreference: bot.lanePreference,
+        keystone: bot.keystone as DiagnosticEvent["keystone"],
+        ...(bot.errorCode
+          ? diagnosticError({ code: bot.errorCode, httpStatus: bot.httpStatus })
+          : {}),
+      });
+      lastBotPregame = JSON.stringify(bot);
+    }
     const localLeague = {
       accountPhase: status.playerAccount?.phase,
       joinPhase: status.playerLeague?.phase,
@@ -173,6 +268,7 @@ export async function createPlayerServer(
       });
     lastSession = sessionKey;
   };
+  let lastBotPregame: string | undefined;
   let pairing: Pairing | undefined =
     role === "Bot Host"
       ? makePairing(operatorUrl, true)
@@ -384,6 +480,7 @@ export async function createPlayerServer(
               }
             if (role === "Player") {
               void checkAccount();
+              if (status.host) selectChampion(status.host);
               status.playerLeague = playerLeague;
               status.playerAccount = playerAccount;
             }
@@ -596,6 +693,29 @@ export async function createPlayerServer(
               404,
             );
           let payload = await body(req);
+          if (
+            role === "Player" &&
+            route.endsWith("/ready") &&
+            options.playerLeague?.prepareLane
+          ) {
+            const command = commandSchema.parse(payload);
+            const trusted = pairing;
+            const host = await remoteCall<HostStatus>(trusted, "/v1/status");
+            if (
+              host.mode === "live" &&
+              host.session?.phase === "awaiting_ready" &&
+              route === `/v1/sessions/${host.session.id}/ready` &&
+              !host.session.commandIds.includes(command.commandId)
+            )
+              await options.playerLeague.prepareLane(host, async () => {
+                if (closed || pairing !== trusted)
+                  throw new ProtocolError(
+                    "PREGAME_CONTEXT",
+                    "Connection changed.",
+                  );
+                return remoteCall<HostStatus>(trusted, "/v1/status");
+              });
+          }
           if (route === "/v1/sessions" && options.playerLeague?.account) {
             const host = await remoteCall<HostStatus>(pairing, "/v1/status");
             if (host.mode === "live") {
@@ -685,7 +805,13 @@ export async function createPlayerServer(
     // A desktop update may restart only after an authoritative host check.
     // An unreachable paired host is uncertain, rather than safe to restart.
     async canRestart() {
-      if (pendingMutations || joining || openingLeague || restarting)
+      if (
+        pendingMutations ||
+        joining ||
+        openingLeague ||
+        selecting ||
+        restarting
+      )
         return false;
       restarting = true;
       if (!pairing) return true;

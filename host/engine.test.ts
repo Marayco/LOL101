@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { privateLobbyName, HostEngine, type Journal } from "./engine";
 import { SimulatedLeagueAdapter } from "./adapters/simulated";
 import type { Session, SessionRequest } from "../shared/protocol";
@@ -226,7 +226,7 @@ it("times out an uncompleted start without retrying", async () => {
   expect(engine.status().recoveryRequired).toBe(true);
   expect(adapter.startCount).toBe(1);
 });
-it("blocks unsupported live opponents and automatically readies the host after explicit Mid selection", async () => {
+it("blocks unsupported live opponents, configures Mid automatically and accepts one readiness action", async () => {
   const simObserve = adapter.observe.bind(adapter);
   const live = {
     mode: "live" as const,
@@ -259,16 +259,10 @@ it("blocks unsupported live opponents and automatically readies the host after e
   await engine.tick();
   await engine.tick();
   expect(current().hostReady).toBe(true);
-  await expect(
-    engine.command(current().id, "ready", cmd(current())),
-  ).rejects.toMatchObject({ code: "LANE_REQUIRED" });
+  expect(current().confirmedLane).toBe("Mid");
   await expect(
     engine.command(current().id, "lane", { ...cmd(current()), lane: "Top" }),
   ).rejects.toMatchObject({ code: "LANE_REQUIRED" });
-  await engine.command(current().id, "lane", {
-    ...cmd(current()),
-    lane: "Mid",
-  });
   await engine.command(current().id, "ready", cmd(current()));
   expect(current().phase).toBe("starting");
   await engine.tick();
@@ -286,6 +280,27 @@ it("rejects a changed or non-custom map before any start", async () => {
   await engine.tick();
   expect(current().phase).toBe("failed");
   expect(adapter.startCount).toBe(0);
+});
+it("fails and recovery-locks a rejected automatic champion setup without another match start", async () => {
+  const pregame = vi.fn(async () => ({
+    phase: "error" as const,
+    champion: "Vex" as const,
+    errorCode: "RUNES_REJECTED",
+    error: "Rune pages full.",
+  }));
+  (adapter as any).prepareChampion = pregame;
+  await start();
+  await engine.tick();
+  expect(current().phase).toBe("champion_select");
+  await engine.tick();
+  expect(current()).toMatchObject({
+    phase: "failed",
+    errorCode: "RUNES_REJECTED",
+  });
+  expect(engine.status().recoveryRequired).toBe(true);
+  await engine.tick();
+  expect(adapter.startCount).toBe(1);
+  expect(pregame).toHaveBeenCalledOnce();
 });
 
 it("clears Player readiness on disconnect before a start and requires a fresh confirmation", async () => {

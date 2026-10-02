@@ -11,6 +11,7 @@ import {
   type Pairing,
 } from "./security";
 import type { Server } from "node:https";
+import type { DiagnosticEvent } from "../shared/diagnostics";
 let server: Server, pair: Pairing, root: string;
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "101-host-test-"));
@@ -694,5 +695,109 @@ it("opens League once without pairing and forwards only the detected local accou
     finish?.();
     remote.mockRestore();
     await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
+  }
+});
+it("automatically coordinates Windows pregame only during live champion select, serializes polls and keeps cancellation available", async () => {
+  const security = await import("./security"),
+    { createPlayerServer } = await import("./player-server");
+  const id = crypto.randomUUID();
+  const host: any = {
+    mode: "demo",
+    league: { connected: true, vexAvailable: true },
+    session: {
+      id,
+      phase: "champion_select",
+      setup: { player: "Yasuo" },
+      commandIds: [],
+    },
+  };
+  const remote = vi
+    .spyOn(security, "remoteCall")
+    .mockImplementation(async (_pair, path) => {
+      if (path.endsWith("/cancel")) host.session.phase = "canceled";
+      return path === "/v1/status" ? host : host.session;
+    });
+  let finish!: () => void, current!: () => Promise<any>;
+  const prepareChampion = vi.fn(async (_host, check) => {
+    current = check;
+    await new Promise<void>((r) => {
+      finish = r;
+    });
+    return {
+      phase: "locked" as const,
+      champion: "Yasuo" as const,
+      keystone: "Lethal Tempo",
+      runesVerified: true,
+    };
+  });
+  const records: DiagnosticEvent[] = [];
+  const prepareLane = vi.fn(async () => {});
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: join(root, "selection"),
+    playerLeague: { join: vi.fn(), prepareChampion, prepareLane },
+    onDiagnostic: (e) => records.push(e),
+  });
+  const url = `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}`;
+  const headers = {
+    "X-101-Client": "protocol-v1",
+    "Content-Type": "application/json",
+  };
+  const get = async () =>
+    (await fetch(url + "/api/connection", { headers })).json();
+  const post = (path: string, data: any) =>
+    fetch(url + path, { method: "POST", headers, body: JSON.stringify(data) });
+  try {
+    await get();
+    expect(prepareChampion).not.toHaveBeenCalled();
+    await post("/api/pair", {
+      code:
+        "101pair-" + Buffer.from(JSON.stringify(pair)).toString("base64url"),
+    });
+    await get();
+    expect(prepareChampion).not.toHaveBeenCalled();
+    host.mode = "live";
+    host.session.phase = "awaiting_ready";
+    await get();
+    expect(prepareChampion).not.toHaveBeenCalled();
+    expect(
+      (await post(`/api/v1/sessions/${id}/ready`, { championId: 157 })).status,
+    ).toBe(400);
+    expect(prepareLane).not.toHaveBeenCalled();
+    const command = { commandId: crypto.randomUUID(), revision: 1 };
+    host.session.commandIds.push(command.commandId);
+    await post(`/api/v1/sessions/${id}/ready`, command);
+    expect(prepareLane).not.toHaveBeenCalled();
+    await post(`/api/v1/sessions/${id}/ready`, {
+      ...command,
+      commandId: crypto.randomUUID(),
+    });
+    expect(prepareLane).toHaveBeenCalledOnce();
+    host.session.phase = "champion_select";
+    await Promise.all([get(), get(), get()]);
+    expect(prepareChampion).toHaveBeenCalledOnce();
+    expect(await gateway.canRestart()).toBe(false);
+    expect((await post(`/api/v1/sessions/${id}/cancel`, {})).status).toBe(200);
+    expect((await current()).session.phase).toBe("canceled");
+    finish();
+    await vi.waitFor(async () =>
+      expect((await get()).playerLeague.pregame.phase).toBe("locked"),
+    );
+    expect(prepareChampion).toHaveBeenCalledOnce();
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        event: "pregame_setup",
+        side: "player",
+        pregamePhase: "locked",
+        runesVerified: true,
+      }),
+    );
+    expect(JSON.stringify(records)).not.toContain(pair.token);
+    expect(
+      (await post("/api/player/pick-champion", { championId: 157 })).status,
+    ).toBe(404);
+  } finally {
+    finish?.();
+    remote.mockRestore();
+    await new Promise<void>((r) => gateway.server.close(() => r()));
   }
 });

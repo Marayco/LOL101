@@ -112,6 +112,12 @@ export class PracticeController {
       if (
         connection.host?.mode === "live" &&
         this.state.phase === "setup" &&
+        this.state.setup.lane !== "Mid"
+      )
+        this.updateSetup({ lane: "Mid" });
+      if (
+        connection.host?.mode === "live" &&
+        this.state.phase === "setup" &&
         connection.playerAccount
       ) {
         this.set({ playerRiotId: connection.playerAccount.riotId ?? "" });

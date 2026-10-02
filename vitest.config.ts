@@ -1,6 +1,11 @@
 import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
-    include: ["src/**/*.test.ts", "host/**/*.test.ts", "desktop/*.test.ts"],
+    include: [
+      "src/**/*.test.ts",
+      "host/**/*.test.ts",
+      "desktop/*.test.ts",
+      "shared/**/*.test.ts",
+    ],
   },
 });

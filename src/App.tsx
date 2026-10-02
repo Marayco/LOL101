@@ -38,11 +38,21 @@ import {
   ConnectionStrip,
   HostRoom,
 } from "./components/Connection";
-import { terminal } from "../shared/protocol";
+import { terminal, type PregameStatus } from "../shared/protocol";
 import { DesktopUpdates } from "./components/DesktopUpdates";
 import { DesktopDiagnostics } from "./components/DesktopDiagnostics";
 import type { PracticeState } from "./domain/practice";
 const controller = new PracticeController(readSetup());
+const pregameLabel = (state?: PregameStatus) =>
+  state
+    ? {
+        waiting: "Waiting",
+        runes: "Applying runes",
+        picking: "Locking",
+        locked: "Locked",
+        error: "Setup failed",
+      }[state.phase]
+    : "Preparing";
 if (import.meta.hot) import.meta.hot.dispose(() => controller.dispose());
 const time = (seconds: number) =>
   `${Math.floor(seconds / 60)
@@ -522,7 +532,9 @@ export default function App() {
                         <div>
                           <h3>{setup.rank}</h3>
                         </div>
-                        <span className="tag lime">DEMO PRESET</span>
+                        <span className="tag lime">
+                          {mode === "live" ? "TRAINING PRESET" : "DEMO PRESET"}
+                        </span>
                       </div>
                       <div
                         className="rank-grid"
@@ -532,7 +544,6 @@ export default function App() {
                         {ranks.map((rank) => (
                           <button
                             key={rank}
-                            disabled={mode === "live"}
                             aria-pressed={setup.rank === rank}
                             className={setup.rank === rank ? "active" : ""}
                             onClick={() => controller.updateSetup({ rank })}
@@ -543,7 +554,11 @@ export default function App() {
                           </button>
                         ))}
                       </div>
-                      <p className="rank-note">Rank presets are simulated.</p>
+                      <p className="rank-note">
+                        {mode === "live"
+                          ? "Rank presets aren’t calibrated."
+                          : "Rank presets are simulated."}
+                      </p>
                       {mode === "live" &&
                         (connection.playerAccount ? (
                           <div className="league-account">
@@ -764,31 +779,12 @@ export default function App() {
                         </div>
                         {session?.phase === "awaiting_ready" ? (
                           <>
-                            {mode === "live" && (
-                              <button
-                                className="secondary full"
-                                disabled={
-                                  busy || session.confirmedLane === "Mid"
-                                }
-                                onClick={() => void controller.confirmLane()}
-                              >
-                                {session.confirmedLane === "Mid"
-                                  ? "Mid lane chosen"
-                                  : "Choose Mid lane"}
-                                <Check size={16} />
-                              </button>
-                            )}
                             <div className="ready-count">
                               <span>{state.readyRemaining}s</span> to confirm
                             </div>
                             <button
                               className="primary full"
-                              disabled={
-                                busy ||
-                                session.playerReady ||
-                                (mode === "live" &&
-                                  session.confirmedLane !== "Mid")
-                              }
+                              disabled={busy || session.playerReady}
                               onClick={() => void controller.accept()}
                             >
                               {session.playerReady
@@ -804,12 +800,30 @@ export default function App() {
                     )}
                     {phase === "champion_select" && (
                       <>
-                        <h2>Select your champion</h2>
-                        <p>
-                          {mode === "demo"
-                            ? "Simulating champion select."
-                            : `Select ${setup.player} and play ${setup.lane} lane. Vex is your opponent.`}
-                        </p>
+                        <h2>Preparing champions</h2>
+                        {mode === "demo" ? (
+                          <p>Simulating champion select.</p>
+                        ) : (
+                          <>
+                            <p>
+                              {setup.player} ·{" "}
+                              {connection.playerLeague?.pregame?.keystone ??
+                                "Preparing runes"}{" "}
+                              · {pregameLabel(connection.playerLeague?.pregame)}
+                            </p>
+                            <p>
+                              {setup.opponent} ·{" "}
+                              {connection.host?.league.pregame?.keystone ??
+                                "Preparing runes"}{" "}
+                              · {pregameLabel(connection.host?.league.pregame)}
+                            </p>
+                            {connection.playerLeague?.pregame?.error && (
+                              <p className="notice" role="alert">
+                                {connection.playerLeague.pregame.error}
+                              </p>
+                            )}
+                          </>
+                        )}
                       </>
                     )}
                     {phase === "loading" && (
@@ -1003,9 +1017,10 @@ export default function App() {
                 <p>
                   Run the host service and a separate League account with Vex
                   available. 101 creates the private lobby automatically. Host
-                  readiness is automatic after lobby verification. Choose Mid
-                  and confirm readiness on Windows; 101 starts private champion
-                  select. Champion picks remain manual.
+                  readiness is automatic after lobby verification. Confirm
+                  readiness on Windows; 101 configures Mid practice, applies
+                  matchup rune pages and locks the selected champions on both
+                  computers.
                 </p>
               </div>
             </div>

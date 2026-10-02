@@ -238,10 +238,7 @@ export function HostRoom({
             </div>
             <div>
               <dt>Lane</dt>
-              <dd>
-                {s.setup.lane}
-                {s.confirmedLane ? " · Player confirmed" : " · Awaiting player"}
-              </dd>
+              <dd>{s.setup.lane}</dd>
             </div>
             <div>
               <dt>Expected player</dt>
@@ -250,12 +247,18 @@ export function HostRoom({
           </dl>
           {s.phase === "awaiting_ready" && (
             <p className="manual-steps">
-              Waiting for the player to choose Mid and confirm readiness.
+              Waiting for the player to confirm readiness.
             </p>
           )}
           {s.phase === "champion_select" && h?.mode === "live" && (
             <p className="notice">
-              Select Vex in League. Champion picks remain manual.
+              {h.league.pregame?.phase === "locked"
+                ? "Vex locked"
+                : "Preparing Vex"}
+              {h.league.pregame?.keystone
+                ? ` · ${h.league.pregame.keystone}`
+                : ""}
+              {h.league.pregame?.error ? ` · ${h.league.pregame.error}` : ""}
             </p>
           )}
           {(h?.league.lobby?.participants ?? s.participants).map((p) => (

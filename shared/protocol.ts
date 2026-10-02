@@ -74,6 +74,18 @@ export interface Participant {
   team: number;
   champion?: string;
 }
+export interface PregameStatus {
+  phase: "waiting" | "runes" | "picking" | "locked" | "error";
+  champion: Setup["player"];
+  runePlan?: string;
+  keystone?: string;
+  runesVerified?: boolean;
+  lanePreference?: "applied" | "unsupported";
+  error?: string;
+  errorCode?: string;
+  httpStatus?: number;
+  errorStep?: "client_phase" | "private_lobby" | "account" | "local_player";
+}
 export interface Session {
   id: string;
   requestId: string;
@@ -126,6 +138,7 @@ export interface LeagueObservation {
     participants: Participant[];
   };
   selectedChampions?: Participant[];
+  pregame?: PregameStatus;
   error?: string;
   capabilities: {
     observe: boolean;
@@ -166,6 +179,7 @@ export interface ConnectionStatus {
     sessionId?: string;
     phase: "idle" | "opening" | "joining" | "joined" | "error";
     error?: string;
+    pregame?: PregameStatus;
   };
 }
 export class ProtocolError extends Error {

@@ -309,11 +309,8 @@ export class HostEngine {
             );
           s.confirmedLane = command.lane;
         } else if (kind === "ready") {
-          if (this.adapter.mode === "live" && s.confirmedLane !== "Mid")
-            throw new ProtocolError(
-              "LANE_REQUIRED",
-              "Choose Mid lane before confirming readiness.",
-            );
+          // Mid is the fixed live practice configuration, not a second checkbox.
+          if (this.adapter.mode === "live") s.confirmedLane = "Mid";
           s.playerReady = true;
           this.playerSeen = this.now();
         } else s.hostReady = true;
@@ -323,7 +320,7 @@ export class HostEngine {
             s,
             "starting",
             this.adapter.mode === "live"
-              ? "Mid lane and readiness confirmed. Starting private champion select."
+              ? "Starting private champion select."
               : "Readiness confirmed. Starting demo champion select.",
           );
       }
@@ -577,6 +574,7 @@ export class HostEngine {
             this.change(s, "failed", s.error);
           } else {
             s.verified = true;
+            if (this.adapter.mode === "live") s.confirmedLane = "Mid";
             s.hostReady =
               this.available &&
               this.observation.connected &&
@@ -643,10 +641,36 @@ export class HostEngine {
           this.change(
             s,
             "champion_select",
-            "Select the requested champions in the League clients.",
+            "Applying runes and locking the requested champions.",
           );
       } else if (s.phase === "champion_select") {
         if (
+          this.observation.phase === "ChampSelect" &&
+          this.adapter.prepareChampion
+        ) {
+          let pregame;
+          try {
+            pregame = await this.adapter.prepareChampion(s);
+          } catch (error) {
+            pregame = {
+              phase: "error" as const,
+              champion: s.setup.opponent,
+              errorCode:
+                error instanceof ProtocolError ? error.code : "INTERNAL_ERROR",
+              error:
+                error instanceof ProtocolError
+                  ? error.message
+                  : "Automatic champion setup failed.",
+            };
+          }
+          this.observation.pregame = pregame;
+          if (pregame.phase === "error") {
+            s.errorCode = pregame.errorCode;
+            s.error = pregame.error ?? "Automatic champion setup failed.";
+            this.recoveryRequired = true;
+            this.change(s, "failed", s.error);
+          }
+        } else if (
           this.observation.phase === "GameStart" ||
           this.observation.phase === "InProgress"
         ) {
