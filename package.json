@@ -8,7 +8,7 @@
     "build": "tsc -b && tsc -p tsconfig.host.json && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
-    "test:bot": "python3 -m unittest discover -s host/bot -p 'test_*.py'",
+    "test:bot": "python3 -m unittest discover -s host/bot",
     "bot:probe": "python3 host/bot/mac.py --probe",
     "test:e2e": "playwright test",
     "check": "tsc -b && tsc -p tsconfig.host.json",
