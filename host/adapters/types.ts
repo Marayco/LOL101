@@ -10,6 +10,7 @@ export interface LeagueAdapter {
   start(session: Session): Promise<void>;
   cancel(session: Session): Promise<void>;
   prepareChampion?(session: Session): Promise<PregameStatus>;
+  prepareReady?(session: Session): Promise<PregameStatus>;
   demoJoin?(session: Session): void;
   demoFinish?(): void;
 }

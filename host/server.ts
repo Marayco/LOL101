@@ -11,6 +11,7 @@ import {
   laneCommandSchema,
   sessionRequestSchema,
   ProtocolError,
+  playerSelectionSchema,
 } from "../shared/protocol";
 import { HostEngine, type Journal } from "./engine";
 import { SimulatedLeagueAdapter } from "./adapters/simulated";
@@ -94,6 +95,19 @@ export async function createHost(
           const match = path.match(
             /^\/(v1|operator)\/sessions\/([a-f0-9-]{36})\/(lane|ready|cancel|host_ready|private_lobby|demo_join|demo_finish)$/,
           );
+          const selectionRoute = path.match(
+            /^\/v1\/sessions\/([a-f0-9-]{36})\/player-selection$/,
+          );
+          if (req.method === "POST" && selectionRoute) {
+            json(
+              res,
+              await engine.reportPlayerSelection(
+                selectionRoute[1],
+                playerSelectionSchema.parse(await body(req)),
+              ),
+            );
+            return;
+          }
           if (req.method === "POST" && match) {
             if (
               (match[3] === "host_ready" || match[3] === "private_lobby") &&

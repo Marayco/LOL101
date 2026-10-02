@@ -16,6 +16,7 @@ import {
   type ConnectionStatus,
   type HostStatus,
   type PlayerAccount,
+  playerSelectionSchema,
 } from "../shared/protocol";
 /** Loopback-only UI gateway: browser never handles an LCU secret or sends requests to League. */
 export async function createPlayerServer(
@@ -148,7 +149,7 @@ export async function createPlayerServer(
           );
         return remoteCall<HostStatus>(trusted, "/v1/status");
       })
-      .then((pregame) => {
+      .then(async (pregame) => {
         if (closed || pairing !== trusted || pairingGeneration !== generation)
           return;
         playerLeague = {
@@ -168,6 +169,7 @@ export async function createPlayerServer(
             errorStep: pregame.errorStep,
             pregamePhase: pregame.phase,
             runesVerified: pregame.runesVerified,
+            runeTemporary: pregame.runeTemporary,
             lanePreference: pregame.lanePreference,
             keystone: pregame.keystone as DiagnosticEvent["keystone"],
             ...(pregame.errorCode
@@ -178,6 +180,43 @@ export async function createPlayerServer(
               : {}),
           });
           lastPregame = key;
+        }
+        if (pregame.phase === "locked" || pregame.phase === "error") {
+          const report = playerSelectionSchema.safeParse(
+            pregame.phase === "locked"
+              ? {
+                  phase: "locked",
+                  champion: pregame.champion,
+                  gameId: pregame.gameId,
+                  runesVerified: pregame.runesVerified,
+                }
+              : {
+                  phase: "error",
+                  champion: pregame.champion,
+                  errorCode: pregame.errorCode,
+                },
+          );
+          if (
+            report.success &&
+            JSON.stringify(host.session?.playerSelection) !==
+              JSON.stringify(report.data)
+          ) {
+            const fresh = await remoteCall<HostStatus>(trusted, "/v1/status");
+            if (
+              closed ||
+              pairing !== trusted ||
+              pairingGeneration !== generation ||
+              fresh.session?.id !== host.session?.id ||
+              fresh.session?.phase !== "champion_select"
+            )
+              return;
+            await remoteCall(
+              trusted,
+              `/v1/sessions/${host.session!.id}/player-selection`,
+              "POST",
+              report.data,
+            );
+          }
         }
       })
       .catch((error) => {
@@ -227,6 +266,7 @@ export async function createPlayerServer(
         errorStep: bot.errorStep,
         pregamePhase: bot.phase,
         runesVerified: bot.runesVerified,
+        runeTemporary: bot.runeTemporary,
         lanePreference: bot.lanePreference,
         keystone: bot.keystone as DiagnosticEvent["keystone"],
         ...(bot.errorCode
@@ -726,6 +766,14 @@ export async function createPlayerServer(
                 throw new ProtocolError(
                   "PLAYER_LEAGUE_OFFLINE",
                   "Open League and sign in before requesting a session.",
+                );
+              if (
+                account.champions?.phase !== "ready" ||
+                !account.champions.available.includes(request.setup.player)
+              )
+                throw new ProtocolError(
+                  "CHAMPION_UNAVAILABLE",
+                  `${request.setup.player} is not available on the signed-in Player account. Choose an available champion.`,
                 );
               payload = { ...request, playerRiotId: account.riotId };
             }

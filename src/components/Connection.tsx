@@ -263,7 +263,7 @@ export function HostRoom({
           )}
           {(h?.league.lobby?.participants ?? s.participants).map((p) => (
             <p key={p.id} className="participant">
-              {p.riotId}
+              {p.riotId === h?.league.hostRiotId ? "Bot" : p.riotId}
               <span>
                 {p.team === 100
                   ? "Blue"

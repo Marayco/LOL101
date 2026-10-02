@@ -12,6 +12,7 @@ import {
 } from "./security";
 import type { Server } from "node:https";
 import type { DiagnosticEvent } from "../shared/diagnostics";
+import { ProtocolError } from "../shared/protocol";
 let server: Server, pair: Pairing, root: string;
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "101-host-test-"));
@@ -643,6 +644,11 @@ it("opens League once without pairing and forwards only the detected local accou
   const account = vi.fn(async () => ({
     phase: "ready" as const,
     riotId: "Actual#NA1",
+    champions: {
+      phase: "ready" as const,
+      owned: ["Yasuo" as const],
+      available: ["Yasuo" as const],
+    },
   }));
   const open = vi.fn(async () => {
     await new Promise<void>((resolve) => {
@@ -681,6 +687,14 @@ it("opens League once without pairing and forwards only the detected local accou
     };
     expect((await post("/api/v1/sessions", request)).status).toBe(200);
     expect(forwarded[0].playerRiotId).toBe("Actual#NA1");
+    const unavailable = await post("/api/v1/sessions", {
+      ...request,
+      requestId: crypto.randomUUID(),
+      setup: { ...request.setup, player: "Ahri" },
+    });
+    expect(unavailable.status).toBe(409);
+    expect((await unavailable.json()).code).toBe("CHAMPION_UNAVAILABLE");
+    expect(forwarded).toHaveLength(1);
     account.mockResolvedValue({ phase: "unavailable" } as never);
     expect(
       (
@@ -799,5 +813,105 @@ it("automatically coordinates Windows pregame only during live champion select, 
     finish?.();
     remote.mockRestore();
     await new Promise<void>((r) => gateway.server.close(() => r()));
+  }
+});
+it("sends only local verified lock reports internally and never forwards Ready after a rune failure", async () => {
+  const security = await import("./security"),
+    { createPlayerServer } = await import("./player-server");
+  const id = crypto.randomUUID();
+  const host: any = {
+    mode: "live",
+    league: { connected: true },
+    session: {
+      id,
+      phase: "awaiting_ready",
+      commandIds: [],
+      setup: { player: "Yasuo", rank: "Iron" },
+    },
+  };
+  const reports: any[] = [],
+    ready: any[] = [];
+  const remote = vi
+    .spyOn(security, "remoteCall")
+    .mockImplementation(async (_pair, path, _method, payload) => {
+      if (path.endsWith("/player-selection")) {
+        reports.push(payload);
+        host.session.playerSelection = payload;
+      }
+      if (path.endsWith("/ready")) ready.push(payload);
+      return path === "/v1/status" ? host : host.session;
+    });
+  const prepareLane = vi.fn(async () => {
+    throw Object.assign(
+      new ProtocolError(
+        "RUNES_REJECTED",
+        "Temporary runes rejected (HTTP 400).",
+      ),
+      { httpStatus: 400, step: "rune_create" },
+    );
+  });
+  const prepareChampion = vi.fn(async () => ({
+    phase: "locked" as const,
+    champion: "Yasuo" as const,
+    gameId: 99,
+    runesVerified: true,
+    runeTemporary: true,
+  }));
+  const records: DiagnosticEvent[] = [];
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: join(root, "proof"),
+    playerLeague: { join: vi.fn(), prepareLane, prepareChampion },
+    onDiagnostic: (e) => records.push(e),
+  });
+  const url = `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}`;
+  const headers = {
+    "X-101-Client": "protocol-v1",
+    "Content-Type": "application/json",
+  };
+  const post = (path: string, body: unknown) =>
+    fetch(url + path, { method: "POST", headers, body: JSON.stringify(body) });
+  const get = () => fetch(url + "/api/connection", { headers });
+  try {
+    await post("/api/pair", {
+      code:
+        "101pair-" + Buffer.from(JSON.stringify(pair)).toString("base64url"),
+    });
+    expect(
+      (
+        await post(`/api/v1/sessions/${id}/ready`, {
+          commandId: crypto.randomUUID(),
+          revision: 1,
+        })
+      ).status,
+    ).toBe(409);
+    expect(ready).toHaveLength(0);
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        code: "RUNES_REJECTED",
+        httpStatus: 400,
+        errorStep: "rune_create",
+        operation: "ready",
+      }),
+    );
+    host.session.phase = "champion_select";
+    await Promise.all([get(), get(), get()]);
+    await vi.waitFor(() => expect(reports).toHaveLength(1));
+    expect(reports[0]).toEqual({
+      phase: "locked",
+      champion: "Yasuo",
+      gameId: 99,
+      runesVerified: true,
+    });
+    await get();
+    await get();
+    expect(reports).toHaveLength(1);
+    expect(
+      (await post(`/api/v1/sessions/${id}/player-selection`, reports[0]))
+        .status,
+    ).toBe(404);
+    expect(reports).toHaveLength(1);
+  } finally {
+    remote.mockRestore();
+    await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
   }
 });

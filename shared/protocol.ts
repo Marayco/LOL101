@@ -53,6 +53,41 @@ export const laneCommandSchema = commandSchema
   .extend({ lane: laneSchema })
   .strict();
 export type Command = z.infer<typeof commandSchema>;
+export const playerSelectionSchema = z.discriminatedUnion("phase", [
+  z
+    .object({
+      phase: z.literal("locked"),
+      champion: championSchema,
+      gameId: z.number().int().positive(),
+      runesVerified: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
+      phase: z.literal("error"),
+      champion: championSchema,
+      errorCode: z.enum([
+        "CHAMPION_CONFLICT",
+        "CHAMPION_UNAVAILABLE",
+        "PICK_REJECTED",
+        "PICK_UNCERTAIN",
+        "RUNES_REJECTED",
+        "RUNES_UNCERTAIN",
+        "RUNES_UNSUPPORTED",
+        "PREGAME_CONTEXT",
+        "PLAYER_ACCOUNT",
+        "PREGAME_UNSUPPORTED",
+        "INTERNAL_ERROR",
+      ]),
+    })
+    .strict(),
+]);
+export type PlayerSelection = z.infer<typeof playerSelectionSchema>;
+export interface ChampionInventory {
+  phase: "ready" | "loading" | "unavailable";
+  owned: Setup["player"][];
+  available: Setup["player"][];
+}
 export type SessionPhase =
   | "requested"
   | "preparing_lobby"
@@ -80,11 +115,21 @@ export interface PregameStatus {
   runePlan?: string;
   keystone?: string;
   runesVerified?: boolean;
+  runeTemporary?: boolean;
+  gameId?: number;
   lanePreference?: "applied" | "unsupported";
   error?: string;
   errorCode?: string;
   httpStatus?: number;
-  errorStep?: "client_phase" | "private_lobby" | "account" | "local_player";
+  errorStep?:
+    | "client_phase"
+    | "private_lobby"
+    | "account"
+    | "local_player"
+    | "rune_create"
+    | "rune_update"
+    | "rune_activate"
+    | "rune_verify";
 }
 export interface Session {
   id: string;
@@ -106,6 +151,7 @@ export interface Session {
   privateConfirmed: boolean;
   verified: boolean;
   startIssued: boolean;
+  playerSelection?: PlayerSelection;
   message: string;
   error?: string;
   errorCode?: string;
@@ -114,6 +160,8 @@ export interface Session {
 export interface LeagueObservation {
   connected: boolean;
   vexAvailable: boolean;
+  champions?: ChampionInventory;
+  championSelectGameId?: number;
   idle: boolean;
   hostRiotId?: string;
   phase:
@@ -164,6 +212,7 @@ export interface HostStatus {
 export interface PlayerAccount {
   phase: "checking" | "opening" | "ready" | "unavailable" | "error";
   riotId?: string;
+  champions?: ChampionInventory;
   error?: string;
 }
 export interface ConnectionStatus {

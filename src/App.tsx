@@ -369,8 +369,30 @@ export default function App() {
     review: "Session complete.",
   };
   const busy = state.pending || !connection.reachable;
+  const livePlayer =
+    !operator &&
+    connection.host?.mode !== "demo" &&
+    Boolean(connection.playerAccount);
+  const needsLeague = livePlayer && connection.playerAccount?.phase !== "ready";
+  const inventory =
+    picker === "player"
+      ? connection.playerAccount?.champions
+      : connection.host?.league.champions;
+  const pickerChampions = champions.filter(
+    (c) =>
+      c.id.toLowerCase().includes(query.toLowerCase()) &&
+      (mode !== "live" ||
+        inventory?.available.includes(c.id as PracticeSetup["player"])),
+  );
+  const selectedAvailable =
+    mode !== "live" ||
+    (connection.playerAccount?.champions?.phase === "ready" &&
+      connection.playerAccount.champions.available.includes(setup.player) &&
+      connection.host?.league.champions?.phase === "ready" &&
+      connection.host.league.champions.available.includes(setup.opponent));
   const canRequest =
     connection.host?.ready &&
+    selectedAvailable &&
     (mode === "demo" || (setup.opponent === "Vex" && setup.lane === "Mid")) &&
     (mode === "demo" ||
       (connection.playerAccount
@@ -416,6 +438,18 @@ export default function App() {
             }
           />
           <DesktopDiagnostics />
+          {(operator
+            ? connection.host?.league.hostRiotId
+            : connection.playerAccount?.riotId) && (
+            <div className="sidebar-account" aria-label="League account">
+              <CircleCheck size={14} />
+              <span>
+                {operator
+                  ? connection.host?.league.hostRiotId
+                  : connection.playerAccount?.riotId}
+              </span>
+            </div>
+          )}
           <div className="connection">
             <span
               className={`status-dot ${connection.reachable ? "" : "offline"}`}
@@ -559,64 +593,22 @@ export default function App() {
                           ? "Rank presets aren’t calibrated."
                           : "Rank presets are simulated."}
                       </p>
+                      {connection.playerAccount?.error && (
+                        <p className="connection-error" role="alert">
+                          {connection.playerAccount.error}
+                        </p>
+                      )}
                       {mode === "live" &&
-                        (connection.playerAccount ? (
-                          <div className="league-account">
-                            <span className="player-id-label">
-                              League account
-                            </span>
-                            {connection.playerAccount.phase === "ready" ? (
-                              <p>
-                                {connection.playerAccount.riotId}{" "}
-                                <Check size={14} />
-                              </p>
-                            ) : (
-                              <>
-                                <button
-                                  className="secondary full"
-                                  disabled={
-                                    state.pending ||
-                                    ["opening", "checking"].includes(
-                                      connection.playerAccount.phase,
-                                    )
-                                  }
-                                  onClick={() => void controller.openLeague()}
-                                >
-                                  {connection.playerAccount.phase === "opening"
-                                    ? "Opening League…"
-                                    : connection.playerAccount.phase ===
-                                        "checking"
-                                      ? "Checking League…"
-                                      : "Open League"}
-                                </button>
-                                {connection.playerAccount.error && (
-                                  <p role="alert">
-                                    {connection.playerAccount.error}
-                                  </p>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        ) : (
-                          <>
-                            <label
-                              className="player-id-label"
-                              htmlFor="player-id"
-                            >
-                              Riot ID
-                            </label>
-                            <input
-                              className="player-id"
-                              id="player-id"
-                              value={state.playerRiotId}
-                              onChange={(e) =>
-                                controller.updatePlayerId(e.target.value)
-                              }
-                              placeholder="Name#Tag"
-                              spellCheck={false}
-                            />
-                          </>
-                        ))}
+                        !needsLeague &&
+                        !selectedAvailable && (
+                          <p className="connection-error" role="status">
+                            {connection.playerAccount?.champions?.phase !==
+                              "ready" ||
+                            connection.host?.league.champions?.phase !== "ready"
+                              ? "Checking account champions…"
+                              : "Choose champions available on both accounts."}
+                          </p>
+                        )}
                       <div className="session-summary">
                         <Clock3 size={16} />
                         <span>
@@ -627,10 +619,27 @@ export default function App() {
                       </div>
                       <button
                         className="primary full"
-                        disabled={!canRequest || state.pending}
-                        onClick={() => void controller.startQueue()}
+                        disabled={
+                          state.pending ||
+                          (needsLeague
+                            ? ["opening", "checking"].includes(
+                                connection.playerAccount?.phase ?? "",
+                              )
+                            : !canRequest)
+                        }
+                        onClick={() =>
+                          void (needsLeague
+                            ? controller.openLeague()
+                            : controller.startQueue())
+                        }
                       >
-                        Request session
+                        {needsLeague
+                          ? connection.playerAccount?.phase === "opening"
+                            ? "Opening League…"
+                            : connection.playerAccount?.phase === "checking"
+                              ? "Checking League…"
+                              : "Open League of Legends"
+                          : "Request session"}
                         <ArrowRight size={19} />
                       </button>
                       {!connection.paired && (
@@ -784,7 +793,11 @@ export default function App() {
                             </div>
                             <button
                               className="primary full"
-                              disabled={busy || session.playerReady}
+                              disabled={
+                                busy ||
+                                session.playerReady ||
+                                (mode === "live" && !session.hostReady)
+                              }
                               onClick={() => void controller.accept()}
                             >
                               {session.playerReady
@@ -965,36 +978,36 @@ export default function App() {
             />
           </div>
           <div className="champion-grid">
-            {champions
-              .filter((c) => c.id.toLowerCase().includes(query.toLowerCase()))
-              .map((c) => (
-                <button
-                  key={c.id}
-                  className={setup[picker] === c.id ? "selected" : ""}
-                  aria-label={`Select ${c.id}`}
-                  onClick={() => {
-                    controller.updateSetup({ [picker]: c.id });
-                    setPicker(null);
-                  }}
-                >
-                  <img src={`/champions/${c.id}-icon.png`} alt="" />
-                  <b>{c.id}</b>
-                  <small>
-                    {picker === "opponent"
-                      ? c.id === "Vex"
-                        ? "Host opponent"
-                        : "Demo only"
-                      : c.lanes.join(" · ")}
-                  </small>
-                  {setup[picker] === c.id && <Check size={15} />}
-                </button>
-              ))}
+            {pickerChampions.map((c) => (
+              <button
+                key={c.id}
+                className={setup[picker] === c.id ? "selected" : ""}
+                aria-label={`Select ${c.id}`}
+                onClick={() => {
+                  controller.updateSetup({ [picker]: c.id });
+                  setPicker(null);
+                }}
+              >
+                <img src={`/champions/${c.id}-icon.png`} alt="" />
+                <b>{c.id}</b>
+                <small>
+                  {picker === "opponent"
+                    ? c.id === "Vex"
+                      ? "Host opponent"
+                      : "Demo only"
+                    : c.lanes.join(" · ")}
+                </small>
+                {setup[picker] === c.id && <Check size={15} />}
+              </button>
+            ))}
           </div>
-          {!champions.some((c) =>
-            c.id.toLowerCase().includes(query.toLowerCase()),
-          ) && (
+          {!pickerChampions.length && (
             <p className="empty-result">
-              No champions found. Try another name.
+              {mode === "live" && inventory?.phase !== "ready"
+                ? "Open League to load this account’s champions."
+                : mode === "live"
+                  ? "No available champions found."
+                  : "No champions found. Try another name."}
             </p>
           )}
         </Dialog>

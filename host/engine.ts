@@ -7,6 +7,7 @@ import {
   type Command,
   type HostStatus,
   type LeagueObservation,
+  type PlayerSelection,
 } from "../shared/protocol";
 import { practiceLobby } from "./lobby-policy";
 import type { LeagueAdapter } from "./adapters/types";
@@ -309,6 +310,11 @@ export class HostEngine {
             );
           s.confirmedLane = command.lane;
         } else if (kind === "ready") {
+          if (this.adapter.mode === "live" && !s.hostReady)
+            throw new ProtocolError(
+              "NOT_VERIFIED",
+              "Wait for Vex's rune setup before confirming readiness.",
+            );
           // Mid is the fixed live practice configuration, not a second checkbox.
           if (this.adapter.mode === "live") s.confirmedLane = "Mid";
           s.playerReady = true;
@@ -349,6 +355,55 @@ export class HostEngine {
       }
       this.persist();
       return this.status();
+    });
+  }
+  reportPlayerSelection(id: string, selection: PlayerSelection) {
+    return this.run(() => {
+      const s = this.current();
+      if (
+        !s ||
+        s.id !== id ||
+        s.phase !== "champion_select" ||
+        !s.privateConfirmed ||
+        !s.verified ||
+        !s.startIssued ||
+        !s.playerReady ||
+        !s.hostReady
+      )
+        throw new ProtocolError(
+          "PREGAME_CONTEXT",
+          "Player selection no longer belongs to an active verified private session.",
+        );
+      if (selection.champion !== s.setup.player)
+        throw new ProtocolError(
+          "CHAMPION_CONFLICT",
+          "Selection report does not match the requested champion.",
+        );
+      if (
+        selection.phase === "locked" &&
+        (this.observation.phase !== "ChampSelect" ||
+          selection.gameId !== this.observation.championSelectGameId)
+      )
+        throw new ProtocolError(
+          "PREGAME_CONTEXT",
+          "Player lock belongs to a different champion-select game.",
+        );
+      if (JSON.stringify(s.playerSelection) === JSON.stringify(selection))
+        return structuredClone(s);
+      s.playerSelection = selection;
+      if (selection.phase === "error") {
+        s.errorCode = selection.errorCode;
+        s.error =
+          selection.errorCode === "CHAMPION_CONFLICT"
+            ? `A different player champion was locked. Expected ${s.setup.player}; Vex will not lock.`
+            : `Player setup failed (${selection.errorCode}); Vex will not lock.`;
+        this.recoveryRequired = true;
+        this.change(s, "failed", s.error);
+      } else {
+        s.revision++;
+        this.persist();
+      }
+      return structuredClone(s);
     });
   }
   acknowledgeRecovery() {
@@ -466,9 +521,26 @@ export class HostEngine {
         !this.recoveryRequired &&
         !s.hostReady
       ) {
-        s.hostReady = true;
-        s.revision++;
-        this.persist();
+        if (this.adapter.prepareReady) {
+          const setup = await this.adapter.prepareReady(s);
+          this.observation.pregame = setup;
+          if (setup.phase === "error") {
+            s.errorCode = setup.errorCode;
+            s.error =
+              setup.error ?? "Vex rune setup failed before champion select.";
+            this.change(s, "failed", s.error);
+            return this.status();
+          }
+          if (setup.runesVerified) {
+            s.hostReady = true;
+            s.revision++;
+            this.persist();
+          }
+        } else {
+          s.hostReady = true;
+          s.revision++;
+          this.persist();
+        }
       }
       if (
         s.phase === "awaiting_ready" &&
@@ -576,6 +648,7 @@ export class HostEngine {
             s.verified = true;
             if (this.adapter.mode === "live") s.confirmedLane = "Mid";
             s.hostReady =
+              !this.adapter.prepareReady &&
               this.available &&
               this.observation.connected &&
               this.observation.vexAvailable &&
@@ -587,6 +660,7 @@ export class HostEngine {
             );
           }
         } else if (s.phase === "awaiting_ready" && changed) {
+          s.playerSelection = undefined;
           s.playerReady = false;
           s.hostReady = false;
           s.verified = false;
@@ -644,6 +718,12 @@ export class HostEngine {
             "Applying runes and locking the requested champions.",
           );
       } else if (s.phase === "champion_select") {
+        if (
+          this.adapter.mode === "live" &&
+          this.now() - this.playerSeen > 8000 &&
+          this.observation.phase === "ChampSelect"
+        )
+          return this.status(); // Hold the last lock until the Player reconnects.
         if (
           this.observation.phase === "ChampSelect" &&
           this.adapter.prepareChampion
