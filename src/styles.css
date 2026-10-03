@@ -2819,6 +2819,12 @@ dialog::backdrop {
 .teaching-status.recording {
   color: var(--lime) !important;
 }
+.teaching-status.recording-error {
+  color: #ffb1a3 !important;
+  background: #4a2020;
+  padding: 12px;
+  flex-wrap: wrap;
+}
 .teaching-recordings {
   padding-top: 32px;
 }
