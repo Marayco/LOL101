@@ -649,7 +649,7 @@ export async function createPlayerServer(
                 )
                   record({
                     event: "request_failed",
-                    operation: "other",
+                    operation: "status_poll",
                     ...diagnosticError(error),
                   });
               }

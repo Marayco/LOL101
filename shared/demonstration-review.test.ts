@@ -43,6 +43,44 @@ const fixture = (): ReviewInput => ({
   holds: [],
   events: [],
 });
+it("does not count keys already held on return as new ability or attack requests", () => {
+  const input = fixture();
+  input.actions = [
+    {
+      kind: "input",
+      key: "Q",
+      epochMs: 101000,
+      down: true,
+      startObserved: false,
+    },
+    {
+      kind: "input",
+      key: "right",
+      epochMs: 101100,
+      down: true,
+      startObserved: false,
+    },
+  ];
+  input.holds = [
+    {
+      key: "Q",
+      complete: false,
+      startEpochMs: 101000,
+      durationMs: 200,
+      endReason: "press_not_observed",
+    },
+  ];
+  const r = reviewDemonstration(input);
+  expect(r.combat.abilities.Q.activationInputs).toBe(0);
+  expect(r.combat.rightClickRequests).toBe(0);
+  expect(r.abilityReviewCandidates).toHaveLength(0);
+  expect(r.partialInputHolds[0]).toMatchObject({
+    key: "Q",
+    observedSeconds: 0.2,
+    reason: "press_not_observed",
+  });
+  expect(reviewHtml(r)).toContain("press not observed");
+});
 it("separates same-poll self-cast requests and upgrades and retains emote combinations", () => {
   const input = fixture();
   input.actions = [
@@ -91,6 +129,11 @@ it("exports offline video review with escaped recording text and real hold count
       longestMs: 2500,
     },
   };
+  input.actions.push(
+    { kind: "input", key: "Space", down: true, epochMs: 101000 },
+    { kind: "input", key: "Space", down: false, epochMs: 103500 },
+    { kind: "input", key: "Space", down: true, epochMs: 104000 },
+  );
   const html = reviewHtml(reviewDemonstration(input));
   expect(html).not.toContain("<img src=x");
   expect(html).toContain("&lt;img");

@@ -4,6 +4,7 @@ import {
 } from "./visual-combat";
 import { inputModifiers, inputChord, inputIntent } from "./input-chords";
 import { InputTimeline } from "./input-timeline";
+import type { CaptureQuality } from "./capture-quality";
 /** Offline review of observed public stats and inputs. Never infer spell hits from key presses. */
 export interface ReviewInput {
   manifest: any;
@@ -16,6 +17,7 @@ export interface ReviewInput {
   passive: any[];
   events: any[];
   visualObservations?: VisualCombatObservation[];
+  captureQuality?: CaptureQuality;
 }
 const number = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -121,6 +123,11 @@ export function reviewDemonstration(input: ReviewInput) {
       held.delete(a.key);
       continue;
     }
+    // Returning with a key already held does not establish a new cast request.
+    if (a.startObserved === false) {
+      held.add(a.key);
+      continue;
+    }
     if (a.key === "right") rightClickRequests++;
     if (a.key === "A") attackMoveRequests++;
     if (abilityInputs[a.key]) {
@@ -157,13 +164,29 @@ export function reviewDemonstration(input: ReviewInput) {
     }
     held.add(a.key);
   }
+  const reconstructed = inputTimeline.finish(
+    input.actions.reduce(
+      (end, a) => Math.max(end, a.epochMs),
+      Date.parse(summary.startedAt) + (summary.duration ?? 0) * 1000,
+    ),
+  );
+  const hasInputEvents = input.actions.some((a) => a.kind === "input");
+  const inputTiming = hasInputEvents
+    ? reconstructed.keys
+    : (summary.inputCounts ?? null);
   const inputCombinations: ReturnType<
     InputTimeline["summary"]
-  >["combinations"] =
-    summary.inputCombinations ??
-    inputTimeline.finish(
-      input.actions.reduce((n, a) => Math.max(n, a.epochMs), 0),
-    ).combinations;
+  >["combinations"] = hasInputEvents
+    ? reconstructed.combinations
+    : (summary.inputCombinations ?? {});
+  const partialInputHolds = input.holds
+    .filter((h) => h.complete === false)
+    .map((h) => ({
+      key: h.key,
+      reason: h.endReason,
+      observedSeconds: round((number(h.durationMs) ?? 0) / 1000),
+      videoSeconds: at(h.startEpochMs),
+    }));
   const moments: {
     videoSeconds: number;
     gameTime: number;
@@ -387,6 +410,8 @@ export function reviewDemonstration(input: ReviewInput) {
     opponent: manifest.opponent ?? summary.opponent?.champion ?? "Unknown",
     scope: "Focused 1v1 practice; whole-game completion is not required",
     recordingStatus: summary.status,
+    captureQuality: input.captureQuality ?? null,
+    partialInputHolds,
     rating: {
       score,
       max: 100,
@@ -436,11 +461,11 @@ export function reviewDemonstration(input: ReviewInput) {
     },
     camera: {
       mode: manifest.cameraMode ?? "unknown",
-      space: summary.inputCounts?.Space ?? null,
+      space: inputTiming?.Space ?? null,
       meaning:
         "Space holds observe camera-center requests; free-camera movement and world camera position require video review.",
     },
-    inputTiming: summary.inputCounts ?? null,
+    inputTiming,
     inputCombinations,
     evidence: {
       statsSamples: stats.length,
@@ -486,6 +511,16 @@ export function reviewDemonstration(input: ReviewInput) {
 }
 export type DemonstrationReview = ReturnType<typeof reviewDemonstration>;
 export function reviewMarkdown(r: DemonstrationReview) {
+  const q = r.captureQuality;
+  const coverage = q
+    ? `\n## Recording coverage\n\n${Math.round(q.usableSeconds)} seconds in continuous foreground segments; ${q.gapCount} video gaps. ${q.meaning}\n\nSegment boundaries are in capture-quality.json.\n`
+    : "";
+  const partial = r.partialInputHolds.length
+    ? `\n## Partial holds\n\nThese durations retain only the observed portion. A held key on return is not a new press.\n\n${r.partialInputHolds.map((h) => `- ${String(h.key).replace(/[\r\n]/g, " ")}: ${h.observedSeconds}s observed; ${String(h.reason).replace(/[\r\n]/g, " ")}`).join("\n")}\n`
+    : "";
+  return reviewMarkdownBody(r) + coverage + partial;
+}
+function reviewMarkdownBody(r: DemonstrationReview) {
   const text = (v: unknown) =>
     v === null || v === undefined
       ? "Unverified"
