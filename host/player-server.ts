@@ -34,7 +34,7 @@ export async function createPlayerServer(
     discover?: typeof discoverTrustedHost;
     autoPair?: () => Promise<Pairing | undefined>;
     localMatchActive?: () => boolean;
-    localMatchFinished?: () => boolean;
+    localRestartReady?: () => boolean;
   } = {},
 ) {
   const file = join(options.dataDir ?? localRoot, "player", "pairing.json");
@@ -1071,7 +1071,7 @@ export async function createPlayerServer(
         return lastPracticeActive;
       }
     },
-    // Local teaching can finish without an online Mac. Preserve the remote-session
+    // An idle local teaching client can restart without an online Mac. Preserve the remote-session
     // guard otherwise, including a previously observed active practice.
     async canRestart() {
       if (
@@ -1094,7 +1094,7 @@ export async function createPlayerServer(
         if (!safe) restarting = false;
         return safe;
       } catch {
-        if (options.localMatchFinished?.() && !lastPracticeActive) return true;
+        if (options.localRestartReady?.() && !lastPracticeActive) return true;
         restarting = false;
         return false;
       }

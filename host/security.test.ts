@@ -1048,6 +1048,30 @@ it("a cleaned-up historical match does not block teaching, and teaching prevents
   }
 });
 
+it("an idle Windows teaching client can update before its first recording with an offline Mac", async () => {
+  const security = await import("./security"), { createPlayerServer } = await import("./player-server");
+  const remote = vi.spyOn(security, "remoteCall").mockResolvedValue({ mode: "live", league: { connected: false } });
+  let active = false;
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: join(root, "idle-teaching-update"),
+    localRestartReady: () => !active,
+    localMatchActive: () => active,
+  });
+  const url = `http://127.0.0.1:${(gateway.server.address() as any).port}`;
+  try {
+    const paired = await fetch(url + "/api/pair", { method: "POST", headers: { "X-101-Client": "protocol-v1", "Content-Type": "application/json" }, body: JSON.stringify({ code: "101pair-" + Buffer.from(JSON.stringify(pair)).toString("base64url") }) });
+    expect(paired.status).toBe(200);
+    remote.mockRejectedValue(new Error("Mac offline"));
+    active = true;
+    expect(await gateway.canRestart()).toBe(false);
+    active = false;
+    expect(await gateway.canRestart()).toBe(true);
+  } finally {
+    remote.mockRestore();
+    await new Promise<void>(r => gateway.server.close(() => r()));
+  }
+});
+
 it("Windows teaching does not require an online Mac, while a known active practice remains blocked", async () => {
   const security = await import("./security"), { createPlayerServer } = await import("./player-server");
   const host: any = { mode: "live", league: { connected: true }, session: undefined };
@@ -1055,7 +1079,7 @@ it("Windows teaching does not require an online Mac, while a known active practi
   let localFinished = false, localActive = false;
   const gateway = await createPlayerServer("Player", 0, false, undefined, {
     dataDir: join(root, "teaching-offline-host"),
-    localMatchFinished: () => localFinished,
+    localRestartReady: () => localFinished,
     localMatchActive: () => localActive,
   });
   const url = `http://127.0.0.1:${(gateway.server.address() as any).port}`;
