@@ -1,3 +1,7 @@
+import {
+  reviewVisualCombat,
+  type VisualCombatObservation,
+} from "./visual-combat";
 /** Offline review of observed public stats and inputs. Never infer spell hits from key presses. */
 export interface ReviewInput {
   manifest: any;
@@ -9,6 +13,7 @@ export interface ReviewInput {
   holds: any[];
   passive: any[];
   events: any[];
+  visualObservations?: VisualCombatObservation[];
 }
 const number = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -402,6 +407,7 @@ export function reviewDemonstration(input: ReviewInput) {
       finalAggregateStats: finalStats,
     },
     combat: {
+      visual: reviewVisualCombat(input.visualObservations ?? [], input.actions),
       basicAttacksLanded: null,
       basicAttackHitRate: null,
       confirmedDamageSource: "Not collected per attack/spell",
@@ -433,7 +439,7 @@ export function reviewDemonstration(input: ReviewInput) {
         "Right clicks can move or attack. Key presses do not prove casts or hits.",
         "CS updates may be coarse; missed minion opportunities are not observed.",
         "Damage totals, when present, are whole-match final aggregates, not spell accuracy or captured-interval totals.",
-        "Hidden fear/Gloom, enemy health, exact positions and target identity are not automatically verified.",
+        "Screen-only enemy health fractions are estimates; exact health, hidden fear/Gloom, positions and damage attribution are not verified.",
         "Video is retained for review; heuristic suggestions are observations to investigate, not established mistakes.",
       ],
     },
@@ -480,5 +486,5 @@ export function reviewMarkdown(r: DemonstrationReview) {
     )
     .join(
       "\n",
-    )}\n\nBasic attacks landed: **Unverified**. Right-click requests: ${r.combat.rightClickRequests}; attack-move requests: ${r.combat.attackMoveRequests}. These do not count hits.\n\n## Improvements to investigate\n\n${r.improvements.map((i) => `### ${i.topic}\n\n${i.evidence}\n\n${i.action}`).join("\n\n") || "No supported recommendation from these samples."}\n\n## Video review moments\n\n${r.reviewMoments.map((m) => `- ${stamp(m.videoSeconds)} · ${m.kind}: ${m.detail}`).join("\n") || "No event moments found."}\n\n## 30-second windows\n\n| Video start | Game time | CS gained | Kills | Deaths | Ability requests |\n|---|---|---:|---:|---:|---:|\n${r.windows.map((w) => `| ${stamp(w.videoSeconds)} | ${stamp(w.startGameTime)}–${stamp(w.endGameTime)} | ${text(w.cs)} | ${text(w.kills)} | ${text(w.deaths)} | ${w.abilityInputs} |`).join("\n")}\n\n## Data coverage\n\nStats: ${r.evidence.statsSamples} samples; ${round(r.evidence.statsCoverage * 100)}% interval coverage; largest gap ${r.evidence.maximumStatsGapMs} ms. Fear known: ${r.evidence.passiveKnownFraction === null ? "unavailable" : `${round(r.evidence.passiveKnownFraction * 100)}%`}.\n\n${r.evidence.limitations.map((s) => `- ${s}`).join("\n")}\n\nFull hold timing, resource tracks, item changes, level-ups and timestamped ability review candidates are in performance-review.json.\n`;
+    )}\n\nBasic attacks landed: **Unverified**. Right-click requests: ${r.combat.rightClickRequests}; attack-move requests: ${r.combat.attackMoveRequests}. These do not count hits.\n\n## Automatic screen damage evidence\n\n${r.combat.visual.analyzed ? `${r.combat.visual.episodes.length} estimated health-loss episodes; enemy bar visible in ${Math.round((100 * r.combat.visual.visibleSamples) / r.combat.visual.samples)}% of analyzed samples.` : "No screen damage observations."} ${r.combat.visual.explanation} Estimates do not affect the rating. Full episodes and possible preceding inputs are in visual-damage-review.json.\n\n## Improvements to investigate\n\n${r.improvements.map((i) => `### ${i.topic}\n\n${i.evidence}\n\n${i.action}`).join("\n\n") || "No supported recommendation from these samples."}\n\n## Video review moments\n\n${r.reviewMoments.map((m) => `- ${stamp(m.videoSeconds)} · ${m.kind}: ${m.detail}`).join("\n") || "No event moments found."}\n\n## 30-second windows\n\n| Video start | Game time | CS gained | Kills | Deaths | Ability requests |\n|---|---|---:|---:|---:|---:|\n${r.windows.map((w) => `| ${stamp(w.videoSeconds)} | ${stamp(w.startGameTime)}–${stamp(w.endGameTime)} | ${text(w.cs)} | ${text(w.kills)} | ${text(w.deaths)} | ${w.abilityInputs} |`).join("\n")}\n\n## Data coverage\n\nStats: ${r.evidence.statsSamples} samples; ${round(r.evidence.statsCoverage * 100)}% interval coverage; largest gap ${r.evidence.maximumStatsGapMs} ms. Fear known: ${r.evidence.passiveKnownFraction === null ? "unavailable" : `${round(r.evidence.passiveKnownFraction * 100)}%`}.\n\n${r.evidence.limitations.map((s) => `- ${s}`).join("\n")}\n\nFull hold timing, resource tracks, item changes, level-ups and timestamped ability review candidates are in performance-review.json.\n`;
 }
