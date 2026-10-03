@@ -339,6 +339,14 @@ export function reviewDemonstration(input: ReviewInput) {
       : null;
   const improvements: { topic: string; evidence: string; action: string }[] =
     [];
+  if (input.quality?.analysisStatus === "failed")
+    improvements.push({
+      topic: "Recording analysis",
+      evidence:
+        "Automatic video analysis did not finish. Recorded video and input data are retained.",
+      action:
+        "Review the saved video before training. Partial visual labels do not cover the whole recording.",
+    });
   if (csPerMinute !== null && csPerMinute < 6)
     improvements.push({
       topic: "Last-hitting",
@@ -407,6 +415,7 @@ export function reviewDemonstration(input: ReviewInput) {
     version: 1,
     generatedAt: new Date().toISOString(),
     champion: manifest.champion ?? "Unknown",
+    videoFile: manifest.video?.file === "game.mp4" ? "game.mp4" : "game.webm",
     opponent: manifest.opponent ?? summary.opponent?.champion ?? "Unknown",
     scope: "Focused 1v1 practice; whole-game completion is not required",
     recordingStatus: summary.status,

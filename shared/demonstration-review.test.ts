@@ -43,6 +43,18 @@ const fixture = (): ReviewInput => ({
   holds: [],
   events: [],
 });
+it("new H.264 exports select their recorded file and report incomplete automatic analysis", () => {
+  const input = fixture();
+  input.manifest.video.file = "game.mp4";
+  input.quality = { analysisStatus: "failed" };
+  const review = reviewDemonstration(input);
+  expect(reviewHtml(review)).toContain('src="game.mp4"');
+  expect(
+    review.improvements.some((i) => i.topic === "Recording analysis"),
+  ).toBe(true);
+  input.manifest.video.file = 'bad\" onerror=\"injected';
+  expect(reviewHtml(reviewDemonstration(input))).toContain('src="game.webm"');
+});
 it("does not count keys already held on return as new ability or attack requests", () => {
   const input = fixture();
   input.actions = [
