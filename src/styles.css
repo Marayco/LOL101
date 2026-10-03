@@ -1198,6 +1198,28 @@ dialog::backdrop {
   color: #9aab8e;
   margin: 15px 0 20px;
 }
+.performance-review {
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-x: auto;
+}
+.performance-review h3 {
+  margin: 20px 0 8px;
+  color: #d6f58b;
+}
+.performance-review table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.performance-review th,
+.performance-review td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid #4d5e41;
+}
+.performance-review th {
+  color: #d6f58b;
+}
 .champion-search {
   display: flex;
   align-items: center;
@@ -2633,6 +2655,22 @@ dialog::backdrop {
   color: #ffb6a7;
   font-size: 12px;
 }
+.mac-practice-connection {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 24px;
+}
+.mac-practice-connection p {
+  color: var(--muted);
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+}
 .teaching-card {
   display: grid;
   grid-template-columns: minmax(220px, 0.8fr) 1.2fr;
@@ -2704,6 +2742,74 @@ dialog::backdrop {
   gap: 8px;
   align-items: center;
 }
+.teaching-options {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.teaching-options label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.teaching-options label:last-child {
+  grid-column: 1 / -1;
+}
+.teaching-options select {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: #edf0e9;
+  padding: 10px;
+  font: inherit;
+  color-scheme: dark;
+}
+.teaching-options select:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+.input-review {
+  margin-top: 12px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.input-review summary {
+  cursor: pointer;
+  color: var(--lime);
+  font-size: 13px;
+}
+.input-review > p {
+  max-width: 640px;
+  margin: 10px 0;
+}
+.input-review table {
+  border-collapse: collapse;
+  font-size: 12px;
+  width: 100%;
+}
+.input-review th,
+.input-review td {
+  text-align: left;
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.input-review thead {
+  color: var(--muted);
+}
+@media (max-width: 700px) {
+  .teaching-options {
+    grid-template-columns: 1fr;
+  }
+  .teaching-options label:last-child {
+    grid-column: auto;
+  }
+}
 .teaching-status {
   display: flex;
   gap: 9px;
@@ -2730,6 +2836,9 @@ dialog::backdrop {
 .demonstration-row > div {
   flex: 1;
   min-width: 0;
+}
+.demonstration-row:has(details[open]) {
+  align-items: flex-start;
 }
 .demonstration-row b {
   font-size: 14px;
