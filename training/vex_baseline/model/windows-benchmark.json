@@ -1,0 +1,1 @@
+{"platform": "Windows-11-10.0.26200-SP0", "numpy": "2.3.5", "iterations": 500, "median_ms": 8.855150023009628, "p95_ms": 9.43217498715967, "max_ms": 14.793499954976141, "peak_process_rss_mb": null, "includes_live_capture_or_league": false, "input_shape": [1080, 1920, 3]}

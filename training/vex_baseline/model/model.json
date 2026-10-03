@@ -1,0 +1,41 @@
+{
+  "schema": "vex-screen-bc-1",
+  "actions": [
+    "idle",
+    "right",
+    "Q",
+    "W",
+    "E",
+    "R",
+    "A",
+    "B",
+    "S"
+  ],
+  "feature_count": 3467,
+  "hidden_units": 32,
+  "training_sessions": [
+    "f997aa75-d09d-493f-b352-f6dbaa26fa6f",
+    "ba28ff10-18d1-4a09-b2cb-17ef1221f0b9",
+    "10b8b5af-3b2d-451b-839a-0d4159bfdfd7",
+    "baa8e273-e71c-4d9c-a8e9-f665f2b288f5",
+    "e0bffe5b-d7a0-4acd-8027-f261b3ea489d"
+  ],
+  "evaluation_sessions": [
+    "920006a5-56d1-46fc-beee-116030ddbde9"
+  ],
+  "weights_sha256": "1d1c00991de10ba3bb3a7304f01c1324fac5a5b7f4542ec1662e7384b6aff300",
+  "base_git_commit": "1b8a1c55760af878425513af01692970bcdd2bad",
+  "matching_source_sha256": {
+    "adapter.py": "d245c84ffba5b94f67f1dae9490a134f15c7cae9a76d6ff50d7276d8e1f47236",
+    "benchmark.py": "00054568c976d12e7141b5761ede983bec94d7ae6e1186d2e2b57e02351aafac",
+    "experiment.py": "62c2d677a94309b256c6cfbc7a9b63ebf55084cc56acc266ebcabe1c43c887ee",
+    "inspect_alignment.py": "7a3a1daea2bdc8777f62886dd73af57f3f924f26631b7955f5f55c741a90779f",
+    "runtime.py": "cd14d6fef28edea678af2484c666c09e6141ba816eca0bd62292b9826f6f5b53",
+    "test_baseline.py": "d864777dace6f151355972bd6e52530cbcf821f7b3ca8cc026da26998e2f6f3f"
+  },
+  "input": "past RGB game client pixels + own past held keys/cursor only",
+  "target": "first plain primary down edge within next 300ms; 8x6 target cell when aimed; Space held at +300ms",
+  "human_timing": "5Hz observations; approximate capture clock; no instantaneous reactions established",
+  "deployment_default": "shadow",
+  "parent_model": null
+}

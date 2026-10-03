@@ -1,0 +1,295 @@
+{
+  "sessions": [
+    {
+      "id": "f997aa75-d09d-493f-b352-f6dbaa26fa6f",
+      "opponent": {
+        "champion": "Akali",
+        "difficulty": "RSBEGINNER"
+      },
+      "status": "completed",
+      "video_bytes": 384529294,
+      "video_seconds": 340.633333,
+      "encoded_frames": 10139,
+      "frame_pts_index_max_error_ms": 0.0,
+      "input_clock_offset_range_ms": 2.0,
+      "complete_holds_verified": 716,
+      "censored_holds_excluded_from_duration_labels": 2,
+      "observed_presses": 717,
+      "presses_within_video": 717,
+      "gaps_over_500ms": 0,
+      "max_frame_gap_seconds": 0.20000000000000284,
+      "synchronization": "Index/epoch and native edge consistency verified; actual capture-vs-input latency remains approximate and uncalibrated",
+      "hashes": {
+        "game.mp4": "e40e09fa20205e379fe9453e838a562b740a05ff825492b981fa561c9e18bbed",
+        "manifest.json": "deef2a7864374004ee910ee5b1cfc1ae814abbc222ce1900e3c222cd4b868e7f",
+        "actions.jsonl": "f331c386047b3c620ee8b96a653dc46cb75d1251c741ab0de59df89658a7514b",
+        "frames.jsonl": "5b66a8420f7708fc3d5f97a04636c73378ed3749dd1e897815bb505cff3aa4e3",
+        "holds.jsonl": "78a0241f6b93f1e1e14eafc11b03718716322c6b9bb8dfd96c14b8e8df7cad56"
+      },
+      "decoded_sample_frames": 1701,
+      "full_video_decode": "passed",
+      "examples": 1355,
+      "excluded_samples": {
+        "focus_chat_modifier_or_menu_boundary": 346
+      },
+      "action_counts": {
+        "idle": 702,
+        "right": 610,
+        "Q": 14,
+        "W": 7,
+        "E": 13,
+        "R": 4,
+        "A": 1,
+        "B": 3,
+        "S": 1
+      },
+      "split": "training"
+    },
+    {
+      "id": "ba28ff10-18d1-4a09-b2cb-17ef1221f0b9",
+      "opponent": {
+        "champion": "Lux",
+        "difficulty": "RSBEGINNER"
+      },
+      "status": "completed",
+      "video_bytes": 288703529,
+      "video_seconds": 269.633333,
+      "encoded_frames": 7974,
+      "frame_pts_index_max_error_ms": 0.0,
+      "input_clock_offset_range_ms": 3.0,
+      "complete_holds_verified": 572,
+      "censored_holds_excluded_from_duration_labels": 1,
+      "observed_presses": 573,
+      "presses_within_video": 573,
+      "gaps_over_500ms": 0,
+      "max_frame_gap_seconds": 0.233333000000016,
+      "synchronization": "Index/epoch and native edge consistency verified; actual capture-vs-input latency remains approximate and uncalibrated",
+      "hashes": {
+        "game.mp4": "e36863c6f2ad61959cb9890540cd307cb38a767c0cda765e9523611177a2f4b0",
+        "manifest.json": "c2a0b182a1c4795baaefa99c4cd7644366add07ac20a27a997e65eaada5d5e96",
+        "actions.jsonl": "b0308fc448c991edd5b397a518136f15aa745445ea4048cc7c03e13d4938e117",
+        "frames.jsonl": "caee4146b54f69cadeda8ff9560251a819c56031384af6118456407936c30217",
+        "holds.jsonl": "173cecc1d96dc970ab51e282e069222a42a41bd7ee6dfaff9cc1f1fcdc90927c"
+      },
+      "decoded_sample_frames": 1342,
+      "full_video_decode": "passed",
+      "examples": 1082,
+      "excluded_samples": {
+        "focus_chat_modifier_or_menu_boundary": 260
+      },
+      "action_counts": {
+        "idle": 597,
+        "right": 437,
+        "Q": 22,
+        "W": 11,
+        "E": 10,
+        "R": 0,
+        "A": 1,
+        "B": 4,
+        "S": 0
+      },
+      "split": "training"
+    },
+    {
+      "id": "10b8b5af-3b2d-451b-839a-0d4159bfdfd7",
+      "opponent": {
+        "champion": "Ahri",
+        "difficulty": "RSBEGINNER"
+      },
+      "status": "completed",
+      "video_bytes": 366038336,
+      "video_seconds": 342.466667,
+      "encoded_frames": 10148,
+      "frame_pts_index_max_error_ms": 0.0,
+      "input_clock_offset_range_ms": 2.0,
+      "complete_holds_verified": 683,
+      "censored_holds_excluded_from_duration_labels": 1,
+      "observed_presses": 684,
+      "presses_within_video": 684,
+      "gaps_over_500ms": 0,
+      "max_frame_gap_seconds": 0.233333000000016,
+      "synchronization": "Index/epoch and native edge consistency verified; actual capture-vs-input latency remains approximate and uncalibrated",
+      "hashes": {
+        "game.mp4": "091c61fa495ff0905c5e9c1b1548d096a11dd5bf55497d03eb5ca51580a190f8",
+        "manifest.json": "fa7a0a5487a110aede9d6366f977fc670bc2e768d24ef2b6cbf2d4fbb43b2faf",
+        "actions.jsonl": "ddc48a85c8b0a7fcfb7168fd5373db1c8f51580794f463545e963cfdb023e016",
+        "frames.jsonl": "b64a3db052020f3ba179b50eb2aec2eb8f4c5dd1ee7e6ec94633db1843baca5c",
+        "holds.jsonl": "685c91e3648b2a5bd864d36dbb782a70814381ddc26df1bf1207eb93009e48f5"
+      },
+      "decoded_sample_frames": 1706,
+      "full_video_decode": "passed",
+      "examples": 1457,
+      "excluded_samples": {
+        "focus_chat_modifier_or_menu_boundary": 249
+      },
+      "action_counts": {
+        "idle": 857,
+        "right": 541,
+        "Q": 33,
+        "W": 8,
+        "E": 13,
+        "R": 1,
+        "A": 1,
+        "B": 3,
+        "S": 0
+      },
+      "split": "training"
+    },
+    {
+      "id": "baa8e273-e71c-4d9c-a8e9-f665f2b288f5",
+      "opponent": {
+        "champion": "Xerath",
+        "difficulty": "RSINTRO"
+      },
+      "status": "completed",
+      "video_bytes": 215111307,
+      "video_seconds": 207.366667,
+      "encoded_frames": 6106,
+      "frame_pts_index_max_error_ms": 0.0,
+      "input_clock_offset_range_ms": 2.0,
+      "complete_holds_verified": 349,
+      "censored_holds_excluded_from_duration_labels": 5,
+      "observed_presses": 352,
+      "presses_within_video": 352,
+      "gaps_over_500ms": 0,
+      "max_frame_gap_seconds": 0.3333330000000103,
+      "synchronization": "Index/epoch and native edge consistency verified; actual capture-vs-input latency remains approximate and uncalibrated",
+      "hashes": {
+        "game.mp4": "f894e9c8df6fca86f04cf4e9e118f9abce78a1635d95b0db58adc498d49de6cf",
+        "manifest.json": "b9ae69fbedfaa3cd5b0c0242eb0afbc49550f3cf0cf62d4716975cb6bc4ccd15",
+        "actions.jsonl": "e466023a541a9c65d433afc179387256e880683f944290d8e3912d759ecda920",
+        "frames.jsonl": "2aeeafa72c4955d3b726dc98c6d8ac8941eba5f7f32f6c8eb0f9c89e2b5a7799",
+        "holds.jsonl": "a4d8d3c26e035bd46ce7c969d6ceb11e078be17f5dae5962f362fc55facfc5ca"
+      },
+      "decoded_sample_frames": 1031,
+      "full_video_decode": "passed",
+      "examples": 803,
+      "excluded_samples": {
+        "focus_chat_modifier_or_menu_boundary": 228
+      },
+      "action_counts": {
+        "idle": 457,
+        "right": 304,
+        "Q": 17,
+        "W": 3,
+        "E": 11,
+        "R": 0,
+        "A": 0,
+        "B": 2,
+        "S": 9
+      },
+      "split": "training"
+    },
+    {
+      "id": "e0bffe5b-d7a0-4acd-8027-f261b3ea489d",
+      "opponent": {
+        "champion": "Xerath",
+        "difficulty": "RSBEGINNER"
+      },
+      "status": "completed",
+      "video_bytes": 373777284,
+      "video_seconds": 341.833333,
+      "encoded_frames": 10107,
+      "frame_pts_index_max_error_ms": 0.0,
+      "input_clock_offset_range_ms": 3.0,
+      "complete_holds_verified": 687,
+      "censored_holds_excluded_from_duration_labels": 3,
+      "observed_presses": 689,
+      "presses_within_video": 689,
+      "gaps_over_500ms": 0,
+      "max_frame_gap_seconds": 0.23333399999999926,
+      "synchronization": "Index/epoch and native edge consistency verified; actual capture-vs-input latency remains approximate and uncalibrated",
+      "hashes": {
+        "game.mp4": "bbc3535a9f6ece841def9b71b7dd89bc243c012b0c898fc544e016df050d7a64",
+        "manifest.json": "992bbac20c3081aa5dba3ee6e653c40c0e9e66124755e7f28c91a5f0c8018acc",
+        "actions.jsonl": "acdddac1519597357097e86e63329167dfa1fa2d4df0953f8f9b5ea077513041",
+        "frames.jsonl": "b56e1c85b25eeba517dbefc869bd9a345354581fb29e706903fd6754cc5899bf",
+        "holds.jsonl": "e30813aa2988f92393043f40c5359741bac673048f11817d3b18e31fdde83f16"
+      },
+      "decoded_sample_frames": 1701,
+      "full_video_decode": "passed",
+      "examples": 1445,
+      "excluded_samples": {
+        "focus_chat_modifier_or_menu_boundary": 256
+      },
+      "action_counts": {
+        "idle": 811,
+        "right": 568,
+        "Q": 26,
+        "W": 12,
+        "E": 16,
+        "R": 5,
+        "A": 1,
+        "B": 6,
+        "S": 0
+      },
+      "split": "training"
+    },
+    {
+      "id": "920006a5-56d1-46fc-beee-116030ddbde9",
+      "opponent": {
+        "champion": "Fizz",
+        "difficulty": "RSBEGINNER"
+      },
+      "status": "completed",
+      "video_bytes": 387545874,
+      "video_seconds": 339.033333,
+      "encoded_frames": 10056,
+      "frame_pts_index_max_error_ms": 0.0,
+      "input_clock_offset_range_ms": 2.0,
+      "complete_holds_verified": 729,
+      "censored_holds_excluded_from_duration_labels": 9,
+      "observed_presses": 734,
+      "presses_within_video": 734,
+      "gaps_over_500ms": 0,
+      "max_frame_gap_seconds": 0.06666700000002379,
+      "synchronization": "Index/epoch and native edge consistency verified; actual capture-vs-input latency remains approximate and uncalibrated",
+      "hashes": {
+        "game.mp4": "51b434d8f1b3f5be0f9d5ae876510f343c9b40b974719ce84a110d6cf8efb2dc",
+        "manifest.json": "746edc79473544aaa18e387b2e4dcf065cbf17bc0a717c2890702cc082bffb49",
+        "actions.jsonl": "deb12318ac5d7f953d8d07731448f2525e6497f7be0ffacb1dfe0169869d035f",
+        "frames.jsonl": "990107646acd89618dba8df5e781625553c9a55d9ee4e4bac3cf26739f3f9d70",
+        "holds.jsonl": "e39c5ed528f603d8fff85eda338bedf6d6e9d9d36614d168c9133a75f8971bdb"
+      },
+      "decoded_sample_frames": 1692,
+      "full_video_decode": "passed",
+      "examples": 1282,
+      "excluded_samples": {
+        "focus_chat_modifier_or_menu_boundary": 410
+      },
+      "action_counts": {
+        "idle": 636,
+        "right": 593,
+        "Q": 24,
+        "W": 8,
+        "E": 13,
+        "R": 3,
+        "A": 3,
+        "B": 2,
+        "S": 0
+      },
+      "split": "evaluation"
+    }
+  ],
+  "excluded": [
+    {
+      "id": "56b6712d-ec3e-4b67-bca1-d822a1e1897d",
+      "status": "interrupted",
+      "reason": "incomplete_or_missing_video"
+    }
+  ],
+  "actor_feature_sources": [
+    "actual RGB footage",
+    "past own control edges and cursor"
+  ],
+  "never_opened": [
+    "stats.jsonl",
+    "passive.jsonl",
+    "input-state.jsonl",
+    "result.json",
+    "events.jsonl",
+    "performance-review.json",
+    "visual-observations.jsonl"
+  ],
+  "timing_limit": "No independently calibrated capture/input latency; 300ms request horizon, not reaction-time claims"
+}

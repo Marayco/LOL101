@@ -10,6 +10,7 @@
     "test": "vitest run",
     "test:bot": "python3 -m unittest discover -s host/bot",
     "bot:probe": "python3 host/bot/mac.py --probe",
+    "bot:shadow": "python3 scripts/vex-shadow.py",
     "test:e2e": "playwright test",
     "check": "tsc -b && tsc -p tsconfig.host.json",
     "host:setup": "tsx scripts/setup.ts",

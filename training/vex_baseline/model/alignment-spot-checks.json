@@ -1,0 +1,59 @@
+{
+  "samples": [
+    {
+      "id": "f997aa75-d09d-493f-b352-f6dbaa26fa6f",
+      "frame_media_seconds": 223.7,
+      "input_minus_frame_ms": 14,
+      "input_cursor": [
+        0.69583,
+        0.43241
+      ]
+    },
+    {
+      "id": "ba28ff10-18d1-4a09-b2cb-17ef1221f0b9",
+      "frame_media_seconds": 164.6,
+      "input_minus_frame_ms": 7,
+      "input_cursor": [
+        0.1724,
+        0.70741
+      ]
+    },
+    {
+      "id": "10b8b5af-3b2d-451b-839a-0d4159bfdfd7",
+      "frame_media_seconds": 221,
+      "input_minus_frame_ms": 21,
+      "input_cursor": [
+        0.54427,
+        0.65093
+      ]
+    },
+    {
+      "id": "baa8e273-e71c-4d9c-a8e9-f665f2b288f5",
+      "frame_media_seconds": 149.833333,
+      "input_minus_frame_ms": 21.6669921875,
+      "input_cursor": [
+        0.34271,
+        0.71759
+      ]
+    },
+    {
+      "id": "e0bffe5b-d7a0-4acd-8027-f261b3ea489d",
+      "frame_media_seconds": 191.633333,
+      "input_minus_frame_ms": 19.6669921875,
+      "input_cursor": [
+        0.59688,
+        0.22222
+      ]
+    },
+    {
+      "id": "920006a5-56d1-46fc-beee-116030ddbde9",
+      "frame_media_seconds": 193.166667,
+      "input_minus_frame_ms": 5.3330078125,
+      "input_cursor": [
+        0.72969,
+        0.68889
+      ]
+    }
+  ],
+  "meaning": "Logged cursor overlaid on nearest preceding indexed frame; visual spot check only, not proof of absolute capture latency"
+}

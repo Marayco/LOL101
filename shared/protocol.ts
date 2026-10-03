@@ -211,6 +211,48 @@ export interface LeagueObservation {
     combatAI: boolean;
   };
 }
+const shadowAction = z.enum([
+  "idle",
+  "right",
+  "Q",
+  "W",
+  "E",
+  "R",
+  "A",
+  "B",
+  "S",
+]);
+export const botShadowSchema = z
+  .object({
+    model: z.literal("vex-baseline-001"),
+    mode: z.literal("shadow-only"),
+    phase: z.enum(["disabled", "loading", "waiting", "observing", "failed"]),
+    loaded: z.boolean(),
+    guard: z.string().max(80),
+    action: shadowAction.optional(),
+    point: z
+      .tuple([z.number().min(0).max(1), z.number().min(0).max(1)])
+      .optional(),
+    requestProbability: z.number().min(0).max(1).optional(),
+    spaceProbability: z.number().min(0).max(1).optional(),
+    controllerAction: z.string().max(30).nullable().optional(),
+    controllerReason: z.string().max(180).optional(),
+    frameAgeMs: z.number().nonnegative().optional(),
+    inferenceMs: z.number().nonnegative().optional(),
+    inferenceMedianMs: z.number().nonnegative().optional(),
+    inferenceP95Ms: z.number().nonnegative().optional(),
+    latencyMedianMs: z.number().nonnegative().optional(),
+    latencyP95Ms: z.number().nonnegative().optional(),
+    decisionHz: z.number().min(0).max(6).optional(),
+    workerRssMb: z.number().nonnegative().optional(),
+    memoryPressure: z.number().int().nonnegative().optional(),
+    droppedFrames: z.number().int().nonnegative(),
+    captureTiming: z.literal("native_estimate").optional(),
+    fixedHistoryAction: shadowAction.optional(),
+    historyDelta: z.number().min(0).max(1).optional(),
+    screenDelta: z.number().min(0).max(1).optional(),
+  })
+  .strict();
 export const botGameplaySchema = z
   .object({
     phase: z.enum([
@@ -268,6 +310,7 @@ export const botGameplaySchema = z
     visionConfidence: z.number().min(0).max(1).optional(),
     captureFps: z.number().min(0).max(60).optional(),
     perceptionFps: z.number().min(0).max(60).optional(),
+    shadow: botShadowSchema.optional(),
     passive: z
       .object({
         doom: z.enum(["ready", "cooling_down", "unknown"]),

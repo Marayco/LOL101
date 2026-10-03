@@ -1,0 +1,523 @@
+{
+  "held_out_sessions": [
+    "920006a5-56d1-46fc-beee-116030ddbde9"
+  ],
+  "training_sessions": [
+    "f997aa75-d09d-493f-b352-f6dbaa26fa6f",
+    "ba28ff10-18d1-4a09-b2cb-17ef1221f0b9",
+    "10b8b5af-3b2d-451b-839a-0d4159bfdfd7",
+    "baa8e273-e71c-4d9c-a8e9-f665f2b288f5",
+    "e0bffe5b-d7a0-4acd-8027-f261b3ea489d"
+  ],
+  "trained_model": {
+    "name": "screen + own history MLP",
+    "samples": 1282,
+    "accuracy": 0.5031201248049922,
+    "macro_f1_present_classes": 0.15189541988569674,
+    "cross_entropy": 1.5958908796310425,
+    "per_action": {
+      "idle": {
+        "support": 636,
+        "precision": 0.5443234836702955,
+        "recall": 0.550314465408805,
+        "f1": 0.5473025801407349
+      },
+      "right": {
+        "support": 593,
+        "precision": 0.4899328859060403,
+        "recall": 0.4924114671163575,
+        "f1": 0.4911690496215307
+      },
+      "Q": {
+        "support": 24,
+        "precision": 0.14285714285714285,
+        "recall": 0.08333333333333333,
+        "f1": 0.10526315789473685
+      },
+      "W": {
+        "support": 8,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "E": {
+        "support": 13,
+        "precision": 0.06666666666666667,
+        "recall": 0.07692307692307693,
+        "f1": 0.07142857142857144
+      },
+      "R": {
+        "support": 3,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "A": {
+        "support": 3,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "B": {
+        "support": 2,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "S": {
+        "support": 0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      }
+    },
+    "confusion_matrix_actual_rows_predicted_columns": [
+      [
+        350,
+        271,
+        3,
+        2,
+        8,
+        1,
+        0,
+        1,
+        0
+      ],
+      [
+        277,
+        292,
+        8,
+        5,
+        6,
+        2,
+        1,
+        0,
+        2
+      ],
+      [
+        5,
+        17,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        6,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        6,
+        6,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "vex_key_request_accuracy": 0.0625,
+    "aim_target_samples": 636,
+    "aim_grid_accuracy": 0.11635220125786164,
+    "aim_normalized_distance_mean": 0.26462122668456783,
+    "space_next_state_accuracy": 0.780811232449298,
+    "space_brier": 0.16971017660466234
+  },
+  "training_prior_baseline": {
+    "name": "training-set priors",
+    "samples": 1282,
+    "accuracy": 0.4960998439937597,
+    "macro_f1_present_classes": 0.08289885297184567,
+    "cross_entropy": 0.9070847832022503,
+    "per_action": {
+      "idle": {
+        "support": 636,
+        "precision": 0.4960998439937597,
+        "recall": 1.0,
+        "f1": 0.6631908237747653
+      },
+      "right": {
+        "support": 593,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "Q": {
+        "support": 24,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "W": {
+        "support": 8,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "E": {
+        "support": 13,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "R": {
+        "support": 3,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "A": {
+        "support": 3,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "B": {
+        "support": 2,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "S": {
+        "support": 0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      }
+    },
+    "confusion_matrix_actual_rows_predicted_columns": [
+      [
+        636,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        593,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        13,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "vex_key_request_accuracy": 0.0,
+    "aim_target_samples": 636,
+    "aim_grid_accuracy": 0.10062893081761007,
+    "aim_normalized_distance_mean": 0.26909974894557415,
+    "space_next_state_accuracy": 0.7121684867394695,
+    "space_brier": 0.216051588497555
+  },
+  "own_input_persistence_baseline": {
+    "name": "past last request/cursor/Space state",
+    "samples": 1282,
+    "accuracy": 0.4414976599063963,
+    "macro_f1_present_classes": 0.1259320762802657,
+    "cross_entropy": 10.287993301614584,
+    "per_action": {
+      "idle": {
+        "support": 636,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "right": {
+        "support": 593,
+        "precision": 0.4650582362728785,
+        "recall": 0.9426644182124789,
+        "f1": 0.6228412256267409
+      },
+      "Q": {
+        "support": 24,
+        "precision": 0.21428571428571427,
+        "recall": 0.25,
+        "f1": 0.23076923076923075
+      },
+      "W": {
+        "support": 8,
+        "precision": 0.2,
+        "recall": 0.125,
+        "f1": 0.15384615384615385
+      },
+      "E": {
+        "support": 13,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "R": {
+        "support": 3,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "A": {
+        "support": 3,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "B": {
+        "support": 2,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "S": {
+        "support": 0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      }
+    },
+    "confusion_matrix_actual_rows_predicted_columns": [
+      [
+        0,
+        601,
+        3,
+        0,
+        2,
+        1,
+        0,
+        29,
+        0
+      ],
+      [
+        1,
+        559,
+        19,
+        3,
+        8,
+        3,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        15,
+        6,
+        1,
+        1,
+        0,
+        1,
+        0,
+        0
+      ],
+      [
+        0,
+        6,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        13,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "vex_key_request_accuracy": 0.14583333333333334,
+    "aim_target_samples": 636,
+    "aim_grid_accuracy": 0.49842767295597484,
+    "aim_normalized_distance_mean": 0.1064353817387354,
+    "space_next_state_accuracy": 0.9797191887675507,
+    "space_brier": 0.0202808112324493
+  },
+  "scope": "Offline request prediction on one unseen Fizz session; no bot match performance or ranked strength evaluated"
+}

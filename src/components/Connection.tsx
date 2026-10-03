@@ -257,6 +257,64 @@ export function HostRoom({
                   : "unknown"}
             </p>
           )}
+          {bot.shadow && (
+            <div
+              className="shadow-monitor"
+              aria-label="Baseline 001 shadow experiment"
+            >
+              <p className="manual-steps">
+                Baseline 001 · <strong>Shadow only</strong> ·{" "}
+                {bot.shadow.loaded
+                  ? "Loaded"
+                  : bot.shadow.phase === "disabled"
+                    ? "Disabled"
+                    : "Not loaded"}
+              </p>
+              <p className="manual-steps" role="status">
+                {bot.shadow.guard.replaceAll("_", " ")}
+                {bot.shadow.action && (
+                  <>
+                    {" "}
+                    · Proposed {bot.shadow.action}
+                    {bot.shadow.point &&
+                      ` (${bot.shadow.point.map((n) => Math.round(n * 100)).join(", ")}%)`}
+                  </>
+                )}
+                {bot.shadow.controllerAction && (
+                  <> · Controller {bot.shadow.controllerAction}</>
+                )}
+              </p>
+              {bot.shadow.inferenceMedianMs !== undefined && (
+                <p className="manual-steps">
+                  Inference {bot.shadow.inferenceMedianMs.toFixed(1)} /{" "}
+                  {bot.shadow.inferenceP95Ms?.toFixed(1)} ms median/p95 ·
+                  Capture to suggestion {bot.shadow.latencyMedianMs?.toFixed(1)}{" "}
+                  / {bot.shadow.latencyP95Ms?.toFixed(1)} ms ·{" "}
+                  {bot.shadow.decisionHz?.toFixed(1)} Hz
+                </p>
+              )}
+              {bot.shadow.workerRssMb !== undefined && (
+                <p className="manual-steps">
+                  Frame age at report {Math.round(bot.shadow.frameAgeMs ?? 0)}{" "}
+                  ms · Worker peak {Math.round(bot.shadow.workerRssMb)} MB ·
+                  Memory pressure{" "}
+                  {bot.shadow.memoryPressure === 1
+                    ? "normal"
+                    : bot.shadow.memoryPressure === 2
+                      ? "warning"
+                      : bot.shadow.memoryPressure === 4
+                        ? "critical"
+                        : "unavailable"}
+                </p>
+              )}
+              {bot.shadow.loaded && (
+                <p className="manual-steps">
+                  Rules and API remain in control. Space predictions are
+                  ignored.
+                </p>
+              )}
+            </div>
+          )}
           {s?.phase === "in_game" && <BotFrame />}
         </div>
       )}

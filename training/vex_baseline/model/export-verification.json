@@ -1,0 +1,13 @@
+{
+  "loads": true,
+  "representative_inputs": 64,
+  "maximum_output_difference": 9.5367431640625e-07,
+  "tolerance": 1e-05,
+  "test_input_passed": true,
+  "model_file_bytes": 440352,
+  "parameter_bytes": 479296,
+  "windows_preprocess_inference_ms_median": 11.084500001743436,
+  "windows_preprocess_inference_ms_p95": 11.757699929876253,
+  "mac_performance": "unverified",
+  "live_match_performance": "unverified"
+}
