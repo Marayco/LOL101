@@ -1052,7 +1052,12 @@ it("Windows teaching does not require an online Mac, while a known active practi
   const security = await import("./security"), { createPlayerServer } = await import("./player-server");
   const host: any = { mode: "live", league: { connected: true }, session: undefined };
   const remote = vi.spyOn(security, "remoteCall").mockImplementation(async () => host);
-  const gateway = await createPlayerServer("Player", 0, false, undefined, { dataDir: join(root, "teaching-offline-host") });
+  let localFinished = false, localActive = false;
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: join(root, "teaching-offline-host"),
+    localMatchFinished: () => localFinished,
+    localMatchActive: () => localActive,
+  });
   const url = `http://127.0.0.1:${(gateway.server.address() as any).port}`;
   const headers = { "X-101-Client": "protocol-v1", "Content-Type": "application/json" };
   try {
@@ -1066,6 +1071,16 @@ it("Windows teaching does not require an online Mac, while a known active practi
     expect(await gateway.practiceActive()).toBe(true);
     remote.mockRejectedValue(new Error("Mac offline"));
     expect(await gateway.practiceActive()).toBe(true);
+    localFinished = true;
+    expect(await gateway.canRestart()).toBe(false);
+    host.session.phase = "canceled";
+    remote.mockImplementation(async () => host);
+    expect(await gateway.practiceActive()).toBe(false);
+    remote.mockRejectedValue(new Error("Mac offline"));
+    localActive = true; // Saving a recording must still block restart.
+    expect(await gateway.canRestart()).toBe(false);
+    localActive = false;
+    expect(await gateway.canRestart()).toBe(true);
   } finally {
     remote.mockRestore();
     await new Promise<void>(r => gateway.server.close(() => r()));

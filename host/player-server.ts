@@ -34,6 +34,7 @@ export async function createPlayerServer(
     discover?: typeof discoverTrustedHost;
     autoPair?: () => Promise<Pairing | undefined>;
     localMatchActive?: () => boolean;
+    localMatchFinished?: () => boolean;
   } = {},
 ) {
   const file = join(options.dataDir ?? localRoot, "player", "pairing.json");
@@ -1070,8 +1071,8 @@ export async function createPlayerServer(
         return lastPracticeActive;
       }
     },
-    // A desktop update may restart only after an authoritative host check.
-    // An unreachable paired host is uncertain, rather than safe to restart.
+    // Local teaching can finish without an online Mac. Preserve the remote-session
+    // guard otherwise, including a previously observed active practice.
     async canRestart() {
       if (
         pendingMutations ||
@@ -1093,6 +1094,7 @@ export async function createPlayerServer(
         if (!safe) restarting = false;
         return safe;
       } catch {
+        if (options.localMatchFinished?.() && !lastPracticeActive) return true;
         restarting = false;
         return false;
       }
