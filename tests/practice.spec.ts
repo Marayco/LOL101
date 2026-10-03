@@ -53,7 +53,7 @@ test.beforeEach(async ({ page, request }) => {
   await page.evaluate(() => document.fonts.ready);
   await expect(
     page.getByRole("heading", {
-      name: /Practice with purpose\.|Session complete\./,
+      name: /Practice|Session complete\./,
     }),
   ).toBeVisible();
   const adjust = page.getByRole("button", { name: "Adjust practice setup" });
@@ -242,29 +242,70 @@ test("lane and Iron preset share one setup; future ranks stay disabled", async (
     fullPage: true,
   });
 });
-test("live player can select every owned champion, including canonical aliases, across lanes", async ({ page, request }) => {
+test("live player can select every owned champion, including canonical aliases, across lanes", async ({
+  page,
+  request,
+}) => {
   const live = await connection(request);
   live.host.mode = "live";
   live.host.session = undefined;
-  live.playerAccount = {phase:"ready",riotId:"Player#101",champions:{phase:"ready",owned:["Akali","MonkeyKing","Chogath"],available:["Akali","MonkeyKing","Chogath","AurelionSol"]}};
-  live.host.league.champions = {phase:"ready",owned:["Vex"],available:["Vex"]};
-  await page.route("**/api/connection", route => route.fulfill({json:live}));
+  live.playerAccount = {
+    phase: "ready",
+    riotId: "Player#101",
+    champions: {
+      phase: "ready",
+      owned: ["Akali", "MonkeyKing", "Chogath"],
+      available: ["Akali", "MonkeyKing", "Chogath", "AurelionSol"],
+    },
+  };
+  live.host.league.champions = {
+    phase: "ready",
+    owned: ["Vex"],
+    available: ["Vex"],
+  };
+  await page.route("**/api/connection", (route) =>
+    route.fulfill({ json: live }),
+  );
   await page.reload();
-  await page.getByRole("button", {name:"Change your champion"}).click();
+  await page.getByRole("button", { name: "Change your champion" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("button", {name:/^Select /})).toHaveCount(3);
-  await expect(page.getByRole("button", {name:"Select Aurelion Sol",exact:true})).toHaveCount(0);
-  await page.getByRole("textbox", {name:"Search champions"}).fill("Wukong");
-  await page.getByRole("button", {name:"Select Wukong",exact:true}).click();
-  await expect(page.getByRole("heading", {name:"Wukong",exact:true})).toBeVisible();
-  await expect(page.getByRole("combobox", {name:"Your lane"})).toHaveValue("Mid");
-  await page.getByRole("button", {name:"Change your champion"}).click();
-  await page.getByRole("textbox", {name:"Search champions"}).fill("Cho'Gath");
-  const cho = page.getByRole("button", {name:"Select Cho'Gath",exact:true});
-  await expect.poll(() => cho.locator("img").evaluate((el:HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
-  await page.screenshot({path:"test-results/owned-champions.png",fullPage:true});
+  await expect(dialog.getByRole("button", { name: /^Select / })).toHaveCount(3);
+  await expect(
+    page.getByRole("button", { name: "Select Aurelion Sol", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Search champions" }).fill("Wukong");
+  await page
+    .getByRole("button", { name: "Select Wukong", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Wukong", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Your lane" })).toHaveValue(
+    "Mid",
+  );
+  await page.getByRole("button", { name: "Change your champion" }).click();
+  await page
+    .getByRole("textbox", { name: "Search champions" })
+    .fill("Cho'Gath");
+  const cho = page.getByRole("button", {
+    name: "Select Cho'Gath",
+    exact: true,
+  });
+  await expect
+    .poll(() =>
+      cho
+        .locator("img")
+        .evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0),
+    )
+    .toBe(true);
+  await page.screenshot({
+    path: "test-results/owned-champions.png",
+    fullPage: true,
+  });
   await cho.click();
-  await expect(page.getByRole("heading", {name:"Cho'Gath",exact:true})).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Cho'Gath", exact: true }),
+  ).toBeVisible();
 });
 test("mobile layout and keyboard dialogs remain usable", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

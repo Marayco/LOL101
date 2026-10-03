@@ -347,7 +347,8 @@ export default function App() {
   const [connect, setConnect] = useState(false);
   const [help, setHelp] = useState(false);
   const [stop, setStop] = useState(false);
-  const [teachingPage, setTeachingPage] = useState(false);
+  const windowsPractice = window.desktop101?.platform === "win32";
+  const [teachingPage, setTeachingPage] = useState(windowsPractice);
   const [teachingBusy, setTeachingBusy] = useState(false);
   useEffect(() => {
     let mounted = true;
@@ -387,7 +388,7 @@ export default function App() {
     document.getElementById("phase-heading")?.focus();
   }, [phase]);
   const titles: Record<Phase, string> = {
-    setup: "Practice with purpose.",
+    setup: "Practice",
     queue: "Preparing your lobby.",
     lobby: "Join your lobby.",
     ready: "Ready to start.",
@@ -443,23 +444,32 @@ export default function App() {
           aria-label="101 practice home"
           onClick={(e) => {
             e.preventDefault();
-            back();
+            if (windowsPractice) setTeachingPage(true);
+            else back();
           }}
         >
           1<span>0</span>1<span className="logo-dot">.</span>
         </a>
         <div className="brand-caption">THE LANING LAB</div>
-        <div className="nav-label">{connection.role.toUpperCase()}</div>
-        <button
-          className={`nav-item ${teachingPage ? "" : "selected"}`}
-          onClick={() => {
-            setTeachingPage(false);
-            back();
-          }}
-        >
-          <Crosshair size={19} />
-          {operator ? "Bot Host" : "Practice room"}
-        </button>
+        <div className="nav-label">
+          {windowsPractice ? "MODES" : connection.role.toUpperCase()}
+        </div>
+        {
+          <button
+            className={`nav-item ${teachingPage ? "" : "selected"}`}
+            onClick={() => {
+              setTeachingPage(false);
+              back();
+            }}
+          >
+            <Crosshair size={19} />
+            {operator
+              ? "Bot Host"
+              : windowsPractice
+                ? "1v1 vs MacBook"
+                : "Practice room"}
+          </button>
+        }
         {!operator && (
           <button
             className={`nav-item ${teachingPage ? "selected" : ""}`}
@@ -469,14 +479,18 @@ export default function App() {
             Teach Vex{teachingBusy && <span className="status-dot" />}
           </button>
         )}
-        <button className="nav-item" onClick={() => setConnect(true)}>
-          <Monitor size={19} />
-          Connection
-        </button>
-        <button className="nav-item" onClick={() => setHelp(true)}>
-          <CircleHelp size={19} />
-          How it works
-        </button>
+        {!windowsPractice && (
+          <button className="nav-item" onClick={() => setConnect(true)}>
+            <Monitor size={19} />
+            Connection
+          </button>
+        )}
+        {!windowsPractice && (
+          <button className="nav-item" onClick={() => setHelp(true)}>
+            <CircleHelp size={19} />
+            How it works
+          </button>
+        )}
         <div className="sidebar-bottom">
           <DesktopUpdates
             sessionActive={
@@ -498,12 +512,14 @@ export default function App() {
               </span>
             </div>
           )}
-          <div className="connection">
-            <span
-              className={`status-dot ${connection.reachable ? "" : "offline"}`}
-            />
-            {connection.reachable ? "Host connected" : "Host disconnected"}
-          </div>
+          {!windowsPractice && (
+            <div className="connection">
+              <span
+                className={`status-dot ${connection.reachable ? "" : "offline"}`}
+              />
+              {connection.reachable ? "Host connected" : "Host disconnected"}
+            </div>
+          )}
           <div className="version">
             101 / {connection.role.toUpperCase()}
             <Monitor size={14} />
@@ -513,37 +529,55 @@ export default function App() {
       <div className="workspace">
         <header className="topbar">
           <div>
-            <span className="topbar-label">{connection.role}</span>
+            <span className="topbar-label">
+              {windowsPractice ? "Practice" : connection.role}
+            </span>
             <span className="topbar-divider" />
             <span className="topbar-sub">League of Legends</span>
           </div>
-          <button className="demo-pill" onClick={() => setConnect(true)}>
-            <span
-              className={`status-dot ${connection.reachable ? "" : "offline"}`}
-            />
-            {connection.host
-              ? mode === "demo"
-                ? "DEMO HOST"
-                : "LIVE HOST"
-              : "PAIR HOST"}
-          </button>
+          {!windowsPractice && (
+            <button className="demo-pill" onClick={() => setConnect(true)}>
+              <span
+                className={`status-dot ${connection.reachable ? "" : "offline"}`}
+              />
+              {connection.host
+                ? mode === "demo"
+                  ? "DEMO HOST"
+                  : "LIVE HOST"
+                : "PAIR HOST"}
+            </button>
+          )}
         </header>
         <main>
           <div className="page-heading">
             <h1 id="phase-heading" tabIndex={-1}>
-              {operator
-                ? "Bot Host."
-                : teachingPage
-                  ? "Teach Vex."
-                  : titles[phase]}
+              {windowsPractice
+                ? "Practice"
+                : operator
+                  ? "Bot Host."
+                  : teachingPage
+                    ? "Teach Vex."
+                    : titles[phase]}
             </h1>
             <div className="session-format">
               <Clock3 size={17} />
               <span>Summoner’s Rift</span>
             </div>
           </div>
-          {!teachingPage && <ConnectionStrip state={state} />}
-          {session?.cleanup &&
+          {windowsPractice && !teachingPage && (
+            <div className="mac-practice-connection">
+              <p>Play a private 1v1 against Vex running on your MacBook.</p>
+              <button className="secondary" onClick={() => setConnect(true)}>
+                <Monitor size={17} />
+                {connection.paired ? "MacBook connection" : "Connect MacBook"}
+              </button>
+            </div>
+          )}
+          {!windowsPractice && !teachingPage && (
+            <ConnectionStrip state={state} />
+          )}
+          {!windowsPractice &&
+            session?.cleanup &&
             (session.cleanup.host.phase !== "left" ||
               session.cleanup.player.phase !== "left") && (
               <div className="notice" role="status">
@@ -554,7 +588,9 @@ export default function App() {
                   : "Leaving the private session on both computers…"}
               </div>
             )}
-          {!operator && !teachingPage && <Stepper phase={phase} />}
+          {!windowsPractice && !operator && !teachingPage && (
+            <Stepper phase={phase} />
+          )}
           {!teachingPage && (state.notice || connection.error) && (
             <div className="notice" role="status">
               <CircleHelp size={17} />

@@ -1,0 +1,4 @@
+# Inference and CPU training. Already installed on the Windows training host.
+numpy>=2.3,<3
+# Optional PNG test input/visual inspection; not required by live inference.
+Pillow>=12,<13
