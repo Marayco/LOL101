@@ -43,6 +43,42 @@ const fixture = (): ReviewInput => ({
   holds: [],
   events: [],
 });
+it("separates same-poll self-cast requests and upgrades and retains emote combinations", () => {
+  const input = fixture();
+  input.actions = [
+    {
+      kind: "input",
+      key: "W",
+      down: true,
+      epochMs: 101000,
+      modifiers: ["Alt"],
+    },
+    { kind: "input", key: "W", down: false, epochMs: 101100, modifiers: [] },
+    {
+      kind: "input",
+      key: "Q",
+      down: true,
+      epochMs: 102000,
+      modifiers: ["Control"],
+    },
+    {
+      kind: "input",
+      key: "1",
+      down: true,
+      epochMs: 102100,
+      modifiers: ["Control"],
+    },
+    { kind: "input", key: "1", down: false, epochMs: 102130, modifiers: [] },
+  ];
+  const review = reviewDemonstration(input);
+  expect(review.combat.abilities.W.selfCastRequests).toBe(1);
+  expect(review.combat.abilities.Q.levelUpShortcuts).toBe(1);
+  expect(review.abilityReviewCandidates[0]).toMatchObject({
+    combination: "Alt+W",
+    purpose: "self-cast request",
+  });
+  expect(review.inputCombinations["Ctrl+1"].heldMs).toBe(30);
+});
 it("exports offline video review with escaped recording text and real hold counters", () => {
   const input = fixture();
   input.manifest.opponent = '<img src=x onerror="alert(1)">';

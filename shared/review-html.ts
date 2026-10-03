@@ -70,19 +70,28 @@ export function reviewHtml(r: DemonstrationReview) {
     "Unspent gold",
     track.map((s) => s.gold),
   )}</div>
-  <h2>Ability and attack evidence</h2><p>Basic attacks landed and spell hit rates: <strong>Unverified</strong>. Inputs request actions; they do not prove a cast or a hit. Right-click requests: ${r.combat.rightClickRequests}. Attack-move requests: ${r.combat.attackMoveRequests}.</p><div class="table"><table><thead><tr><th>Ability</th><th>Inputs</th><th>Activation requests</th><th>Level-up shortcuts</th><th>Fear seen ready / cooling / unknown</th><th>Confirmed hits</th></tr></thead><tbody>${Object.values(
+  <h2>Ability and attack evidence</h2><p>Basic attacks landed and spell hit rates: <strong>Unverified</strong>. Inputs request actions; they do not prove a cast or a hit. Right-click requests: ${r.combat.rightClickRequests}. Attack-move requests: ${r.combat.attackMoveRequests}.</p><div class="table"><table><thead><tr><th>Ability</th><th>Inputs</th><th>Activation requests</th><th>Level-up shortcuts</th><th>Self-cast requests</th><th>Fear seen ready / cooling / unknown</th><th>Confirmed hits</th></tr></thead><tbody>${Object.values(
     r.combat.abilities,
   )
     .map(
       (a) =>
-        `<tr><td>${esc(a.key)} · ${esc(a.name)}</td><td>${a.presses}</td><td>${a.activationInputs}</td><td>${a.levelUpShortcuts}</td><td>${a.fearSeenReady} / ${a.fearSeenCooling} / ${a.fearUnknown}</td><td>Unverified</td></tr>`,
+        `<tr><td>${esc(a.key)} · ${esc(a.name)}</td><td>${a.presses}</td><td>${a.activationInputs}</td><td>${a.levelUpShortcuts}</td><td>${a.selfCastRequests}</td><td>${a.fearSeenReady} / ${a.fearSeenCooling} / ${a.fearUnknown}</td><td>Unverified</td></tr>`,
     )
     .join("")}</tbody></table></div>
-  <h2>Automatic screen damage evidence</h2><p>${r.combat.visual.analyzed ? `${r.combat.visual.episodes.length} estimated health-loss episodes · enemy bar visible in ${Math.round((100 * r.combat.visual.visibleSamples) / r.combat.visual.samples)}% of analyzed samples.` : "This recording has no screen damage observations."} These estimates do not change the practice rating.</p><p>${esc(r.combat.visual.explanation)}</p><div class="table"><table><thead><tr><th>Video time</th><th>Estimated bar loss</th><th>Nearby inputs</th><th>Attribution</th></tr></thead><tbody>${r.combat.visual.episodes.map((e) => `<tr><td>${seek(e.startMediaTime - 3, `${time(e.startMediaTime)}–${time(e.mediaTime)}`)}</td><td>${Math.round(e.healthLossFraction * 100)} percentage points</td><td>${esc(e.associatedInputs.map((p) => p.key).join(", ") || "None observed")}</td><td>Unverified</td></tr>`).join("") || '<tr><td colspan="4">No verified bar-loss episode detected; this does not mean no damage was dealt.</td></tr>'}</tbody></table></div>
+  <h2>Automatic screen damage evidence</h2><p>${r.combat.visual.analyzed ? `${r.combat.visual.episodes.length} estimated health-loss episodes · enemy bar visible in ${Math.round((100 * r.combat.visual.visibleSamples) / r.combat.visual.samples)}% of analyzed samples.` : "This recording has no screen damage observations."} These estimates do not change the practice rating.</p><p>${esc(r.combat.visual.explanation)}</p><div class="table"><table><thead><tr><th>Video time</th><th>Estimated bar loss</th><th>Nearby inputs</th><th>Attribution</th></tr></thead><tbody>${r.combat.visual.episodes.map((e) => `<tr><td>${seek(e.startMediaTime - 3, `${time(e.startMediaTime)}–${time(e.mediaTime)}`)}</td><td>${Math.round(e.healthLossFraction * 100)} percentage points</td><td>${esc(e.associatedInputs.map((p) => p.combination).join(", ") || "None observed")}</td><td>Unverified</td></tr>`).join("") || '<tr><td colspan="4">No verified bar-loss episode detected; this does not mean no damage was dealt.</td></tr>'}</tbody></table></div>
   <h2>Improvements to investigate</h2>${r.improvements.map((i) => `<article><h3>${esc(i.topic)}</h3><p>${esc(i.evidence)}</p><p>${esc(i.action)}</p></article>`).join("") || "<p>No supported recommendation from these samples.</p>"}
   <h2>Video review</h2><video controls preload="metadata" src="game.webm"></video><p class="muted">Extract the entire ZIP into one folder before opening this report. Timestamp alignment is approximate. Buttons seek to 15 seconds before each event.</p>${r.reviewMoments.map((m) => `<p>${seek(m.videoSeconds - 15, `${time(m.videoSeconds)} · ${m.kind}`)} ${esc(m.detail)}</p>`).join("") || "<p>No event moments found.</p>"}
   <h2>30-second practice windows</h2><div class="table"><table><thead><tr><th>Video start</th><th>Game time</th><th>CS gained</th><th>Kills</th><th>Deaths</th><th>Ability requests</th></tr></thead><tbody>${r.windows.map((w) => `<tr><td>${seek(w.videoSeconds, time(w.videoSeconds))}</td><td>${time(w.startGameTime)}–${time(w.endGameTime)}</td><td>${esc(w.cs)}</td><td>${esc(w.kills)}</td><td>${esc(w.deaths)}</td><td>${w.abilityInputs}</td></tr>`).join("")}</tbody></table></div>
   <h2>Key and camera hold timing</h2><p>Camera mode: ${esc(r.camera.mode)}. ${esc(r.camera.meaning)} Incomplete holds are retained separately.</p><div class="table"><table><thead><tr><th>Key</th><th>Presses</th><th>Completed holds</th><th>Held seconds</th><th>Incomplete holds</th></tr></thead><tbody>${timing || '<tr><td colspan="5">No timing summary available</td></tr>'}</tbody></table></div>
+  <h2>Key combinations</h2><p>Modifiers are retained at the key press. Times measure the pressed key, not modifier/key overlap. Ctrl+1�4 are emote requests under the user's bindings. Self-cast requests depend on bindings and champion support.</p><div class="table"><table><thead><tr><th>Combination</th><th>Presses</th><th>Key held seconds</th><th>Incomplete</th></tr></thead><tbody>${
+    Object.entries(r.inputCombinations)
+      .map(
+        ([key, c]) =>
+          `<tr><td>${esc(key)}</td><td>${c.presses}</td><td>${Math.round(c.heldMs) / 1000}</td><td>${c.censoredHolds}</td></tr>`,
+      )
+      .join("") ||
+    '<tr><td colspan="4">No modifier combinations observed</td></tr>'
+  }</tbody></table></div>
   <h2>Whole-match final aggregates</h2><p>These may be absent when stopping an early 1v1. They are not per-spell or captured-interval damage.</p><div class="table"><table><tbody>${
     Object.entries(r.stats.finalAggregateStats)
       .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`)

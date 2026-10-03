@@ -2,6 +2,8 @@ import {
   reviewVisualCombat,
   type VisualCombatObservation,
 } from "./visual-combat";
+import { inputModifiers, inputChord, inputIntent } from "./input-chords";
+import { InputTimeline } from "./input-timeline";
 /** Offline review of observed public stats and inputs. Never infer spell hits from key presses. */
 export interface ReviewInput {
   manifest: any;
@@ -75,6 +77,7 @@ export function reviewDemonstration(input: ReviewInput) {
         presses: 0,
         activationInputs: 0,
         levelUpShortcuts: 0,
+        selfCastRequests: 0,
         beforeLearned: 0,
         whileDead: 0,
         fearSeenReady: 0,
@@ -93,6 +96,8 @@ export function reviewDemonstration(input: ReviewInput) {
   const candidates: {
     videoSeconds: number;
     key: string;
+    combination: string;
+    modifiers: string[];
     purpose: string;
     gameTime: number | null;
     healthFraction: number | null;
@@ -104,7 +109,9 @@ export function reviewDemonstration(input: ReviewInput) {
     attackMoveRequests = 0,
     movementSamples = 0,
     wheelEvents = 0;
+  const inputTimeline = new InputTimeline(() => {});
   for (const a of [...input.actions].sort((a, b) => a.epochMs - b.epochMs)) {
+    inputTimeline.consume(a);
     if ((a.kind === "focus" && !a.active) || (a.kind === "chat" && a.open))
       held.clear();
     if (a.kind === "move") movementSamples++;
@@ -120,11 +127,14 @@ export function reviewDemonstration(input: ReviewInput) {
       const row = abilityInputs[a.key],
         s = nearest(stats, a.epochMs, 1500),
         p = nearest(passive, a.epochMs, 500);
-      const upgrade = held.has("Control");
+      const modifiers = inputModifiers(a, held);
+      const purpose = inputIntent(a.key, modifiers);
+      const upgrade = purpose === "level-up shortcut";
       row.presses++;
       if (upgrade) row.levelUpShortcuts++;
       else {
         row.activationInputs++;
+        if (purpose === "self-cast request") row.selfCastRequests++;
         if (s?.abilities?.[a.key] === 0) row.beforeLearned++;
         if (s?.ownDead === true) row.whileDead++;
         if (fearState(p) === "ready") row.fearSeenReady++;
@@ -134,7 +144,9 @@ export function reviewDemonstration(input: ReviewInput) {
       candidates.push({
         videoSeconds: at(a.epochMs),
         key: a.key,
-        purpose: upgrade ? "level-up shortcut" : "ability input",
+        combination: inputChord(a.key, modifiers),
+        modifiers,
+        purpose,
         gameTime: number(s?.gameTime),
         healthFraction:
           s && s.maxHealth > 0 ? round(s.health / s.maxHealth) : null,
@@ -145,6 +157,13 @@ export function reviewDemonstration(input: ReviewInput) {
     }
     held.add(a.key);
   }
+  const inputCombinations: ReturnType<
+    InputTimeline["summary"]
+  >["combinations"] =
+    summary.inputCombinations ??
+    inputTimeline.finish(
+      input.actions.reduce((n, a) => Math.max(n, a.epochMs), 0),
+    ).combinations;
   const moments: {
     videoSeconds: number;
     gameTime: number;
@@ -422,6 +441,7 @@ export function reviewDemonstration(input: ReviewInput) {
         "Space holds observe camera-center requests; free-camera movement and world camera position require video review.",
     },
     inputTiming: summary.inputCounts ?? null,
+    inputCombinations,
     evidence: {
       statsSamples: stats.length,
       statsCoverage: round(coverage),
@@ -486,5 +506,12 @@ export function reviewMarkdown(r: DemonstrationReview) {
     )
     .join(
       "\n",
-    )}\n\nBasic attacks landed: **Unverified**. Right-click requests: ${r.combat.rightClickRequests}; attack-move requests: ${r.combat.attackMoveRequests}. These do not count hits.\n\n## Automatic screen damage evidence\n\n${r.combat.visual.analyzed ? `${r.combat.visual.episodes.length} estimated health-loss episodes; enemy bar visible in ${Math.round((100 * r.combat.visual.visibleSamples) / r.combat.visual.samples)}% of analyzed samples.` : "No screen damage observations."} ${r.combat.visual.explanation} Estimates do not affect the rating. Full episodes and possible preceding inputs are in visual-damage-review.json.\n\n## Improvements to investigate\n\n${r.improvements.map((i) => `### ${i.topic}\n\n${i.evidence}\n\n${i.action}`).join("\n\n") || "No supported recommendation from these samples."}\n\n## Video review moments\n\n${r.reviewMoments.map((m) => `- ${stamp(m.videoSeconds)} · ${m.kind}: ${m.detail}`).join("\n") || "No event moments found."}\n\n## 30-second windows\n\n| Video start | Game time | CS gained | Kills | Deaths | Ability requests |\n|---|---|---:|---:|---:|---:|\n${r.windows.map((w) => `| ${stamp(w.videoSeconds)} | ${stamp(w.startGameTime)}–${stamp(w.endGameTime)} | ${text(w.cs)} | ${text(w.kills)} | ${text(w.deaths)} | ${w.abilityInputs} |`).join("\n")}\n\n## Data coverage\n\nStats: ${r.evidence.statsSamples} samples; ${round(r.evidence.statsCoverage * 100)}% interval coverage; largest gap ${r.evidence.maximumStatsGapMs} ms. Fear known: ${r.evidence.passiveKnownFraction === null ? "unavailable" : `${round(r.evidence.passiveKnownFraction * 100)}%`}.\n\n${r.evidence.limitations.map((s) => `- ${s}`).join("\n")}\n\nFull hold timing, resource tracks, item changes, level-ups and timestamped ability review candidates are in performance-review.json.\n`;
+    )}\n\nBasic attacks landed: **Unverified**. Right-click requests: ${r.combat.rightClickRequests}; attack-move requests: ${r.combat.attackMoveRequests}. These do not count hits.\n\n## Automatic screen damage evidence\n\n${r.combat.visual.analyzed ? `${r.combat.visual.episodes.length} estimated health-loss episodes; enemy bar visible in ${Math.round((100 * r.combat.visual.visibleSamples) / r.combat.visual.samples)}% of analyzed samples.` : "No screen damage observations."} ${r.combat.visual.explanation} Estimates do not affect the rating. Full episodes and possible preceding inputs are in visual-damage-review.json.\n\n## Improvements to investigate\n\n${r.improvements.map((i) => `### ${i.topic}\n\n${i.evidence}\n\n${i.action}`).join("\n\n") || "No supported recommendation from these samples."}\n\n## Video review moments\n\n${r.reviewMoments.map((m) => `- ${stamp(m.videoSeconds)} · ${m.kind}: ${m.detail}`).join("\n") || "No event moments found."}\n\n## 30-second windows\n\n| Video start | Game time | CS gained | Kills | Deaths | Ability requests |\n|---|---|---:|---:|---:|---:|\n${r.windows.map((w) => `| ${stamp(w.videoSeconds)} | ${stamp(w.startGameTime)}–${stamp(w.endGameTime)} | ${text(w.cs)} | ${text(w.kills)} | ${text(w.deaths)} | ${w.abilityInputs} |`).join("\n")}\n\n## Key combinations\n\nModifiers are retained at press. Times measure key holds, not modifier/key overlap. Self-cast labels are requests, not successful casts.\n\n${
+    Object.entries(r.inputCombinations)
+      .map(
+        ([key, c]) =>
+          `- ${text(key)}: ${c.presses} presses; ${c.heldMs / 1000} key-held seconds; ${c.censoredHolds} incomplete`,
+      )
+      .join("\n") || "No modifier combinations observed."
+  }\n\n## Data coverage\n\nStats: ${r.evidence.statsSamples} samples; ${round(r.evidence.statsCoverage * 100)}% interval coverage; largest gap ${r.evidence.maximumStatsGapMs} ms. Fear known: ${r.evidence.passiveKnownFraction === null ? "unavailable" : `${round(r.evidence.passiveKnownFraction * 100)}%`}.\n\n${r.evidence.limitations.map((s) => `- ${s}`).join("\n")}\n\nFull hold timing, resource tracks, item changes, level-ups and timestamped ability review candidates are in performance-review.json.\n`;
 }
