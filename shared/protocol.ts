@@ -291,7 +291,7 @@ export const botGameplaySchema = z
       .optional(),
     health: z.number().min(0).max(100).optional(),
     mana: z.number().min(0).max(100).optional(),
-    cs: z.number().int().nonnegative().optional(),
+    cs: z.number().int().nonnegative().nullable().optional(),
     gold: z.number().nonnegative().optional(),
     items: z.array(z.string().max(80)).max(7).optional(),
     lastAction: z

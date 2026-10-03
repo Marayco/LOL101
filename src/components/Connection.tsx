@@ -234,7 +234,7 @@ export function HostRoom({
           </p>
           {bot.health !== undefined && (
             <p className="manual-steps">
-              HP {bot.health}% · Mana {bot.mana}% · CS {bot.cs} · Gold{" "}
+              HP {bot.health}% · Mana {bot.mana}% · CS {bot.cs ?? "?"} · Gold{" "}
               {bot.gold}
             </p>
           )}

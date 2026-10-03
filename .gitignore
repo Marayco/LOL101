@@ -14,3 +14,5 @@ release/
 .env.*
 !.env.example
 .commandcode/
+# Raw/account-sensitive diagnostic bundles remain local.
+docs/test-reports/*.zip
