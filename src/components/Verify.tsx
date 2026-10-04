@@ -5,7 +5,6 @@ import {
   latestAnnotation,
   unknownLabels,
   recordedPrediction,
-  reviewedAbilityValue,
   verificationBundleSchema,
   verificationLabelsSchema,
   verifyMedia,
@@ -72,14 +71,11 @@ export function Verify() {
   const [bundle, setBundle] = useState<VerificationBundle>();
   const [index, setIndex] = useState(0);
   const [labels, setLabels] = useState(unknownLabels);
-  const [notice, setNotice] = useState(
-    "Your review inbox checks the connected Mac Host for new examples.",
-  );
+  const [notice, setNotice] = useState("");
   const [savedReviews, setSavedReviews] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);
   const [draftBackedUp, setDraftBackedUp] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [clipReviewed, setClipReviewed] = useState(false);
   const [revealed, setRevealed] = useState<string>();
   const [inbox, setInbox] = useState<InboxRow[]>(() => {
     try {
@@ -122,7 +118,6 @@ export function Verify() {
     const f = next.frames[i],
       saved = latestAnnotation(next, f.id);
     let value = saved?.labels ?? unknownLabels(),
-      watched = saved?.reviewedMedia === "frame_and_clip",
       recovered = false;
     const raw = get(draftKey(next, f));
     if (raw)
@@ -132,17 +127,17 @@ export function Verify() {
         if (
           equal(d.provenance, f.provenance) &&
           (!equal(parsed, value) ||
-            d.clipReviewed !== watched ||
             (Array.isArray(d.answeredFields) && d.answeredFields.length > 0))
         ) {
           value = parsed;
-          watched = d.clipReviewed === true && Boolean(f.clip);
           recovered = true;
           answered.current = Array.isArray(d.answeredFields)
             ? d.answeredFields
                 .filter(
                   (v: unknown): v is string =>
-                    typeof v === "string" && v.length <= 80,
+                    typeof v === "string" &&
+                    v.length <= 80 &&
+                    !v.startsWith("abilities."),
                 )
                 .slice(0, 40)
             : [];
@@ -152,7 +147,6 @@ export function Verify() {
       }
     setIndex(i);
     setLabels(value);
-    setClipReviewed(watched);
     setDirty(recovered);
     setRevealed(undefined);
     setDraftBackedUp(recovered);
@@ -182,9 +176,7 @@ export function Verify() {
       bundleRef.current = next;
       setBundle(next);
       setSavedReviews(await listVerifications());
-      setNotice(
-        "Review ready. Answer for the still image, then Check answers or Save & Next.",
-      );
+      setNotice("");
       selectFrame(next, i);
     } catch (e) {
       if (
@@ -244,7 +236,9 @@ export function Verify() {
         setInboxState(
           result.state === "connected"
             ? "Connected to the Mac Host. New examples arrive automatically."
-            : "Mac Host offline or not connected. Keep the Mac Host running to receive new examples. Downloaded reviews still work.",
+            : result.state === "unpaired"
+              ? "Connect your existing Mac Host from MacBook connection to receive reviews automatically. Downloaded reviews still work."
+              : "Mac Host offline or not connected. Keep the Mac Host running to receive new examples. Downloaded reviews still work.",
         );
         const { rows, unavailable } =
           result.state === "connected"
@@ -294,11 +288,10 @@ export function Verify() {
     ? new Set(bundle.annotations.map((a) => a.frame)).size
     : 0;
   const colors = bundle && confirmedTeamColors(bundle);
-  function checkpoint(value: VerificationLabels, watched: boolean) {
+  function checkpoint(value: VerificationLabels) {
     if (!bundle || !frame) return;
     const changed =
       !equal(value, saved?.labels ?? unknownLabels()) ||
-      watched !== (saved?.reviewedMedia === "frame_and_clip") ||
       answered.current.length > 0;
     setDirty(changed);
     setRevealed(undefined);
@@ -308,7 +301,6 @@ export function Verify() {
         ? JSON.stringify({
             provenance: frame.provenance,
             labels: value,
-            clipReviewed: watched,
             answeredFields: answered.current,
           })
         : null,
@@ -329,7 +321,7 @@ export function Verify() {
       ]),
     ];
     setLabels(next);
-    checkpoint(next, clipReviewed);
+    checkpoint(next);
   }
   function setCount(team: Team, answer: string) {
     edit(
@@ -375,7 +367,7 @@ export function Verify() {
       if (dirty || !saved) {
         next = annotate(bundle, frame.id, labels, new Date().toISOString(), {
           reviewerId: reviewerIdentity(),
-          reviewedMedia: clipReviewed ? "frame_and_clip" : "frame_only",
+          reviewedMedia: "frame_only",
           editedFields: changedFields(saved?.labels ?? unknownLabels(), labels),
           answeredFields: answered.current,
         });
@@ -429,7 +421,7 @@ export function Verify() {
     const value = dirty
       ? annotate(bundle, frame.id, labels, new Date().toISOString(), {
           reviewerId: reviewerIdentity(),
-          reviewedMedia: clipReviewed ? "frame_and_clip" : "frame_only",
+          reviewedMedia: "frame_only",
           editedFields: changedFields(saved?.labels ?? unknownLabels(), labels),
           answeredFields: answered.current,
         })
@@ -492,7 +484,9 @@ export function Verify() {
     <section className="verify-page" aria-label="Verify perception">
       <div className="verify-heading">
         <div>
-          <h1>Review what Vex sees</h1>
+          <h1 id="phase-heading" tabIndex={-1}>
+            Review what Vex sees
+          </h1>
           <p>
             Label the still image. Check answers saves first, then shows the
             bot's original record.
@@ -506,12 +500,28 @@ export function Verify() {
           Export review
         </button>
       </div>
+      <div className="verify-delivery" role="status">
+        <p>{inboxState}</p>
+        {inbox.find((r) => r.id !== bundle?.id && r.reviewed < r.total) && (
+          <button
+            className="secondary"
+            disabled={dirty || busy}
+            onClick={() => {
+              const next = inbox.find(
+                (r) => r.id !== bundle?.id && r.reviewed < r.total,
+              );
+              if (next) void readVerification(next.id).then((v) => load(v));
+            }}
+          >
+            Open next review
+          </button>
+        )}
+      </div>
       <details className="verify-inbox">
         <summary>
           Review inbox
           {inbox.some((r) => r.reviewed === 0) ? " · new examples" : ""}
         </summary>
-        <p>{inboxState}</p>
         {inbox.map((r) => (
           <button
             key={r.id}
@@ -578,16 +588,17 @@ export function Verify() {
           </label>
         </details>
       </details>
-      <p role="status" className="verify-notice">
-        {notice}
-      </p>
+      {notice && (
+        <p role="status" className="verify-notice">
+          {notice}
+        </p>
+      )}
       {!bundle && (
         <div className="verify-empty">
           <h2>Your examples will appear here</h2>
           <p>
             Keep the Mac Host running and connected to receive prepared reviews.
-            Once downloaded, you can review them offline. Import a backup from
-            the inbox menu if needed.
+            Once downloaded, you can review them offline.
           </p>
         </div>
       )}
@@ -641,36 +652,9 @@ export function Verify() {
                 src={frame.image}
                 alt={`Mac test ${frame.provenance.session}, frame ${frame.provenance.frameId}`}
               />
-              {frame.clip && (
-                <details className="verify-clip">
-                  <summary>
-                    Optional clip context · answers above refer to the still
-                    image
-                  </summary>
-                  <p>
-                    Minions can move during this clip. Keep image counts tied to
-                    the still above. Clip questions below are separate.
-                  </p>
-                  <video
-                    key={frame.id}
-                    src={frame.clip.video}
-                    controls
-                    preload="metadata"
-                    aria-label="Sampled gameplay clip"
-                  />
-                </details>
-              )}
               <details>
                 <summary>Recording details</summary>
                 <p>{frame.provenance.description}</p>
-                {frame.clip && (
-                  <p>
-                    Sampled clip · game time{" "}
-                    {frame.clip.samples[0].gameTime.toFixed(2)}–
-                    {frame.clip.samples.at(-1)!.gameTime.toFixed(2)}s.
-                    Presentation time is compressed; gaps remain.
-                  </p>
-                )}
                 <pre>{JSON.stringify(frame.provenance, null, 2)}</pre>
               </details>
             </div>
@@ -688,8 +672,7 @@ export function Verify() {
                       : "Not reviewed yet"}
               </div>
               <fieldset className="verify-form" disabled={busy}>
-                <legend>Your answers for this image</legend>
-                <h2>Visible minions</h2>
+                <legend>Visible minions in this image</legend>
                 <p>
                   {colors
                     ? "In this recording: blue is friendly, red is enemy."
@@ -703,9 +686,8 @@ export function Verify() {
                   {countControl("enemy", "Enemy minions")}
                 </div>
                 <p className="verify-save-help">
-                  0 means none visible. Can't tell means unreadable. Partly
-                  hidden / unsure means you can see some minions but cannot give
-                  an exact count; it is saved without a number.
+                  0 = none visible. Can't tell = unreadable. Partly hidden /
+                  unsure = visible, but no exact count.
                 </p>
                 <details className="verify-extra-count">
                   <summary>
@@ -774,81 +756,20 @@ export function Verify() {
                     ))}
                   </select>
                 </label>
-                {frame.clip && (
-                  <details className="verify-temporal">
-                    <summary>Optional clip questions · Vex ability use</summary>
-                    <p>
-                      Only answer these after watching the clip. Image-only
-                      values stay in history; these questions need separate clip answers.
-                    </p>
-                    <label className="verify-checkbox">
-                      <input
-                        aria-label="I reviewed this clip"
-                        type="checkbox"
-                        checked={clipReviewed}
-                        onChange={(e) => {
-                          const watched = e.target.checked;
-                          setClipReviewed(watched);
-                          checkpoint(labels, watched);
-                        }}
-                      />
-                      I reviewed this clip
-                    </label>
-                    {!clipReviewed && (
-                      <p>
-                        Clip not reviewed. Earlier raw values are preserved in your export.
-                      </p>
-                    )}
-                    <div className="verify-abilities">
-                      {(["Q", "W", "E", "R"] as const).map((k) => (
-                        <label key={k}>
-                          {k}
-                          <select
-                            disabled={!clipReviewed}
-                            aria-label={`${k} ability use`}
-                            value={
-                              answered.current.includes(`abilities.${k}`)
-                                ? labels.abilities[k]
-                                : reviewedAbilityValue(bundle, frame.id, k)
-                            }
-                            onChange={(e) =>
-                              edit(
-                                {
-                                  abilities: {
-                                    ...labels.abilities,
-                                    [k]: e.target
-                                      .value as VerificationLabels["abilities"][typeof k],
-                                  },
-                                },
-                                [`abilities.${k}`],
-                              )
-                            }
-                          >
-                            {[
-                              "unknown",
-                              "ambiguous",
-                              "observed",
-                              "not_observed",
-                            ].map((v) => (
-                              <option key={v} value={v}>
-                                {words[v]}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ))}
-                    </div>
-                  </details>
-                )}
-                <label>
-                  Notes (optional)
-                  <textarea
-                    aria-label="Review notes"
-                    maxLength={2000}
-                    value={labels.notes}
-                    onChange={(e) => edit({ notes: e.target.value })}
-                  />
-                </label>
+                <details className="verify-notes" key={frame.id}>
+                  <summary>
+                    Notes (optional){labels.notes ? " · note added" : ""}
+                  </summary>
+                  <label>
+                    Your note
+                    <textarea
+                      aria-label="Review notes"
+                      maxLength={2000}
+                      value={labels.notes}
+                      onChange={(e) => edit({ notes: e.target.value })}
+                    />
+                  </label>
+                </details>
               </fieldset>
               <div className="verify-actions">
                 {revealed === frame.id && !dirty ? (
@@ -908,7 +829,7 @@ export function Verify() {
               <p className="verify-save-help">
                 {dirty
                   ? "Save before switching frames or reviews. Check answers saves here; Save & Next saves and moves on."
-                  : "Answers stay on this computer through app updates. Export review creates a portable backup."}
+                  : "Saved locally through updates. Export review for a backup."}
               </p>
               {revealed === frame.id && !dirty && saved && (
                 <div

@@ -123,15 +123,6 @@
   border-top: 2px solid #c97575;
   padding-top: 9px;
 }
-.verify-labels .verify-checkbox {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.verify-labels .verify-checkbox input {
-  width: auto;
-  margin: 0;
-}
 .verify-actions {
   position: sticky;
   bottom: 12px;
@@ -190,15 +181,11 @@
   top: 16px;
   min-width: 0;
 }
-.verify-evidence img,
-.verify-evidence video {
+.verify-evidence img {
   display: block;
   width: 100%;
   background: #080b11;
   border-radius: 8px;
-}
-.verify-evidence video {
-  margin: 16px 0 8px;
 }
 .verify-page p {
   line-height: 1.55;
@@ -243,11 +230,6 @@
   font-size: 19px;
   margin: 18px 0 8px;
 }
-.verify-abilities {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-}
 @media (max-width: 1050px) {
   .verify-layout {
     grid-template-columns: 1fr;
@@ -255,4 +237,77 @@
   .verify-evidence {
     position: static;
   }
+}
+
+.verify-delivery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.verify-delivery button {
+  flex-shrink: 0;
+}
+.verify-inbox {
+  padding: 0 12px;
+  margin-top: 8px;
+}
+.verify-heading p {
+  font-size: 13px;
+  margin-top: 5px;
+}
+.verify-notice {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.verify-progress {
+  margin: 12px 0;
+}
+.verify-labels {
+  padding: 14px;
+}
+.verify-labels h2 {
+  margin: 10px 0 6px;
+}
+.verify-labels p {
+  font-size: 12px;
+}
+.verify-actions {
+  padding: 8px 0;
+  bottom: 0;
+}
+.verify-complete {
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.verify-image-heading,
+.verify-heading,
+.verify-delivery {
+  flex-wrap: wrap;
+}
+.verify-inbox select {
+  min-width: 0;
+  max-width: 100%;
+}
+.verify-tools label {
+  max-width: 100%;
+}
+.verify-page {
+  overflow-wrap: anywhere;
+}
+.verify-form > legend {
+  font-size: 18px;
+  font-weight: 600;
+  color: inherit;
+  margin-bottom: 8px;
+}
+.verify-progress {
+  margin: 8px 0;
+}
+.verify-delivery .secondary {
+  min-height: 32px;
+  padding: 6px 10px;
+  font-size: 12px;
 }

@@ -438,7 +438,9 @@ export default function App() {
     else void controller.back();
   };
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell${windowsPractice ? " desktop-workspace" : ""}${verifyPage ? " showing-verify" : ""}`}
+    >
       <aside className="sidebar">
         <a
           className="wordmark"
@@ -563,23 +565,23 @@ export default function App() {
           )}
         </header>
         <main>
-          <div className="page-heading">
-            <h1 id="phase-heading" tabIndex={-1}>
-              {verifyPage
-                ? "Verify."
-                : windowsPractice
+          {!verifyPage && (
+            <div className="page-heading">
+              <h1 id="phase-heading" tabIndex={-1}>
+                {windowsPractice
                   ? "Practice"
                   : operator
                     ? "Bot Host."
                     : teachingPage
                       ? "Teach Vex."
                       : titles[phase]}
-            </h1>
-            <div className="session-format">
-              <Clock3 size={17} />
-              <span>Summoner’s Rift</span>
+              </h1>
+              <div className="session-format">
+                <Clock3 size={17} />
+                <span>Summoner’s Rift</span>
+              </div>
             </div>
-          </div>
+          )}
           {windowsPractice && !teachingPage && !verifyPage && (
             <div className="mac-practice-connection">
               <p>Play a private 1v1 against Vex running on your MacBook.</p>

@@ -213,7 +213,7 @@ test("repeated clicks do not create duplicate revisions and predictions stay hid
   await page.getByRole("button", { name: "Save & Next", exact: true }).click();
   expect((await exported(page)).annotations).toHaveLength(1);
 });
-test("still-only labels and explicit clip review are separate, with technical captions collapsed", async ({
+test("still review has no clips or temporal questions but preserves original evidence", async ({
   page,
 }) => {
   await open(page);
@@ -224,42 +224,25 @@ test("still-only labels and explicit clip review are separate, with technical ca
   await expect(
     page.getByText("Label THIS image", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByLabel("Sampled gameplay clip")).not.toBeVisible();
+  await expect(page.locator("video")).toHaveCount(0);
+  await expect(page.getByText(/Optional clip/)).toHaveCount(0);
+  await expect(page.getByLabel("E ability use", { exact: true })).toHaveCount(
+    0,
+  );
   await page
-    .getByText(
-      "Optional clip context · answers above refer to the still image",
-      { exact: true },
-    )
-    .click();
-  await expect
-    .poll(() =>
-      page
-        .getByLabel("Sampled gameplay clip")
-        .evaluate((v: HTMLVideoElement) => v.readyState),
-    )
-    .toBeGreaterThanOrEqual(1);
-  await page
-    .getByText("Optional clip questions · Vex ability use", { exact: true })
-    .click();
-  await expect(
-    page.getByLabel("E ability use", { exact: true }),
-  ).toBeDisabled();
-  await page.getByLabel("I reviewed this clip", { exact: true }).check();
-  await page
-    .getByLabel("E ability use", { exact: true })
-    .selectOption("observed");
+    .getByLabel("Enemy minions count", { exact: true })
+    .selectOption("ambiguous");
   await page
     .getByRole("button", { name: "Check answers", exact: true })
     .click();
   const saved = await exported(page);
-  expect(saved.annotations.at(-1)?.reviewedMedia).toBe("frame_and_clip");
-  expect(saved.annotations.at(-1)?.editedFields).toContain("abilities.E");
-  expect(saved.annotations.at(-1)?.answeredFields).toContain("abilities.E");
-  expect(hasReviewedAbilityAnswer(saved.annotations.at(-1)!, "E")).toBe(true);
-  await page.screenshot({
-    path: "test-results/verify-clean-layout.png",
-    fullPage: true,
-  });
+  expect(saved.frames).toEqual(fixture.frames);
+  expect(saved.annotations.at(-1)?.reviewedMedia).toBe("frame_only");
+  expect(
+    saved.annotations
+      .at(-1)
+      ?.answeredFields?.some((f) => f.startsWith("abilities.")),
+  ).toBe(false);
 });
 test("automatic inbox deduplicates and resumes labels offline without imports or replacement", async ({
   page,
@@ -378,18 +361,10 @@ test("real 0.1.61 export keeps all 14 old records, media, unknowns and still-onl
     await page
       .getByRole("button", { name: "Skip to next frame", exact: true })
       .click();
-  await page
-    .getByText("Optional clip questions · Vex ability use", { exact: true })
-    .click();
-  await expect(page.getByLabel("E ability use", { exact: true })).toHaveValue(
-    "unknown",
+  await expect(page.locator("video")).toHaveCount(0);
+  await expect(page.getByLabel("E ability use", { exact: true })).toHaveCount(
+    0,
   );
-  await expect(
-    page.getByLabel("I reviewed this clip", { exact: true }),
-  ).not.toBeChecked();
-  await expect(
-    page.getByLabel("E ability use", { exact: true }),
-  ).toBeDisabled();
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
   await expect(page.getByText("Frame 8 of 10", { exact: true })).toBeVisible();
@@ -410,30 +385,10 @@ test("real 0.1.61 export keeps all 14 old records, media, unknowns and still-onl
   expect(hasReviewedAbilityAnswer(corrected.annotations.at(-1)!, "E")).toBe(
     false,
   );
-  await page
-    .getByText("Optional clip questions · Vex ability use", { exact: true })
-    .click();
-  await page.getByLabel("I reviewed this clip", { exact: true }).check();
-  await page
-    .getByRole("button", { name: "Check answers", exact: true })
-    .click();
-  const watchedOnly = await exported(page);
-  expect(watchedOnly.annotations.slice(0, 14)).toEqual(b.annotations);
-  expect(watchedOnly.annotations.at(-1)?.reviewedMedia).toBe("frame_and_clip");
-  expect(hasReviewedAbilityAnswer(watchedOnly.annotations.at(-1)!, "E")).toBe(
-    false,
-  );
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
   await expect(page.getByText("Frame 8 of 10", { exact: true })).toBeVisible();
-  expect((await exported(page)).annotations).toEqual(watchedOnly.annotations);
-  await page.getByText("Optional clip questions · Vex ability use", { exact: true }).click();
-  await expect(page.getByLabel("E ability use", { exact: true })).toHaveValue("unknown");
-  await page.getByLabel("E ability use", { exact: true }).selectOption("observed");
-  await page.getByRole("button", { name: "Check answers", exact: true }).click();
-  const explicitlyAnswered = await exported(page);
-  expect(explicitlyAnswered.annotations.slice(0, 14)).toEqual(b.annotations);
-  expect(hasReviewedAbilityAnswer(explicitlyAnswered.annotations.at(-1)!, "E")).toBe(true);
+  expect((await exported(page)).annotations).toEqual(corrected.annotations);
   expect(
     createHash("sha256")
       .update(await readFile(process.env.ONE01_REAL_REVIEW!))
@@ -731,4 +686,66 @@ test("a first inbox arrival preserves a legacy save committed during its downloa
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
   expect((await exported(page)).annotations).toEqual(legacy.annotations);
+});
+
+test("a late review arrival is obvious but cannot replace unsaved answers", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const fresh = structuredClone(fixture);
+  fresh.id = "later-batch";
+  const text = JSON.stringify(fresh),
+    packetId = "a".repeat(64);
+  let arrives = false;
+  await page.route("**/api/verify/inbox", (route) =>
+    route.fulfill({
+      json: {
+        state: "connected",
+        reviews: arrives
+          ? [
+              {
+                packetId,
+                reviewId: fresh.id,
+                title: "New stills",
+                createdAt: "2026-10-04T20:00:00.000Z",
+                frameCount: fresh.frames.length,
+                bytes: Buffer.byteLength(text),
+                sha256: createHash("sha256").update(text).digest("hex"),
+              },
+            ]
+          : [],
+      },
+    }),
+  );
+  await page.route(`**/api/verify/reviews/${packetId}`, (route) =>
+    route.fulfill({ body: text, contentType: "application/json" }),
+  );
+  await open(page);
+  await page.locator(".verify-inbox").evaluate((e: HTMLDetailsElement) => {
+    e.open = false;
+  });
+  await page
+    .getByLabel("Enemy minions count", { exact: true })
+    .selectOption("6");
+  arrives = true;
+  await page.clock.runFor(15000);
+  const next = page.getByRole("button", {
+    name: "Open next review",
+    exact: true,
+  });
+  await expect(next).toBeVisible();
+  await expect(next).toBeDisabled();
+  await expect(
+    page.getByLabel("Enemy minions count", { exact: true }),
+  ).toHaveValue("6");
+  await page
+    .getByRole("button", { name: "Check answers", exact: true })
+    .click();
+  const saved = await exported(page);
+  await expect(next).toBeEnabled();
+  await next.click();
+  await expect(page.getByLabel("Saved reviews")).toHaveValue(fresh.id);
+  await menu(page);
+  await page.getByLabel("Saved reviews").selectOption(saved.id);
+  expect((await exported(page)).annotations).toEqual(saved.annotations);
 });

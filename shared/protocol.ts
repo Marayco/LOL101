@@ -331,6 +331,7 @@ export const botGameplaySchema = z
   .strict();
 export type BotGameplayStatus = z.infer<typeof botGameplaySchema>;
 export interface HostStatus {
+  reviewOnly?: boolean;
   protocolVersion: 1;
   hostId: string;
   role: "Bot Host";

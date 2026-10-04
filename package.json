@@ -27,7 +27,8 @@
     "desktop:build": "npm run build && tsx scripts/build-desktop.ts",
     "desktop:dev": "npm run desktop:build && electron .",
     "desktop:package": "npm run desktop:build && electron-builder --win --x64 --publish never",
-    "test:desktop": "playwright test --config desktop/playwright.config.ts"
+    "test:desktop": "playwright test --config desktop/playwright.config.ts",
+    "host:reviews": "tsx scripts/review-host.ts"
   },
   "dependencies": {
     "@fontsource/barlow-condensed": "^5.2.8",
