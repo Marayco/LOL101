@@ -287,6 +287,8 @@ export const botGameplaySchema = z
         "BOT_OBSERVATION",
         "BOT_SHOP_UNVERIFIED",
         "BOT_RUNTIME",
+        "BOT_INPUT_LISTENER",
+        "BOT_GEOMETRY",
       ])
       .optional(),
     health: z.number().min(0).max(100).optional(),
@@ -300,6 +302,7 @@ export const botGameplaySchema = z
         "move_screen",
         "attack",
         "cast",
+        "summoner",
         "upgrade",
         "recall",
         "item",
