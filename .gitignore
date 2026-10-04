@@ -16,3 +16,6 @@ release/
 .commandcode/
 # Raw/account-sensitive diagnostic bundles remain local.
 docs/test-reports/*.zip
+# Local test exports must never enter the repository.
+LOL101-Test-Results/
+LOL101-*.zip
