@@ -1,3 +1,4 @@
+import { ReviewCompletionLog } from "./review-completions";
 import https from "node:https";
 import { acquireHostLock } from "./lock";
 import { readFileSync, existsSync } from "node:fs";
@@ -34,6 +35,10 @@ export async function createHost(
     const config = setupHost();
     const reviews = new ReviewInbox(
       join(localRoot, "bot", "verification", "inbox"),
+    );
+    const completions = new ReviewCompletionLog(
+      join(reviews.root, "..", "completions"),
+      reviews,
     );
     const stateFile = join(localRoot, "host", `${mode}-journal.json`);
     const journal = existsSync(stateFile)
@@ -75,6 +80,10 @@ export async function createHost(
             );
           if (req.method === "GET" && path === "/v1/verify/inbox") {
             json(res, { state: "connected", reviews: await reviews.list() });
+            return;
+          }
+          if (req.method === "POST" && path === "/v1/verify/completions") {
+            json(res, await completions.record(await body(req)));
             return;
           }
           const reviewRoute = path.match(

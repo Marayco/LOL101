@@ -1,3 +1,4 @@
+import { ReviewCompletionLog } from "./review-completions";
 /** Review delivery with existing trust, without constructing a League adapter or engine. */
 import https from "node:https";
 import { readFileSync } from "node:fs";
@@ -6,7 +7,7 @@ import { X509Certificate } from "node:crypto";
 import { z } from "zod";
 import { localRoot } from "./config";
 import { localAddress, safeEqual } from "./security";
-import { json, jsonText, failure } from "./http";
+import { json, jsonText, body, failure } from "./http";
 import { ProtocolError, type HostStatus } from "../shared/protocol";
 import { ReviewInbox } from "./review-inbox";
 import { startDiscoveryResponder } from "./discovery";
@@ -34,6 +35,10 @@ export async function createReviewHost(
     .parse(JSON.parse(readFileSync(join(root, "host", "config.json"), "utf8")));
   const cert = readFileSync(config.certFile);
   const reviews = new ReviewInbox(join(root, "bot", "verification", "inbox"));
+  const completions = new ReviewCompletionLog(
+    join(reviews.root, "..", "completions"),
+    reviews,
+  );
   const status: HostStatus = {
     protocolVersion: 1,
     hostId: config.hostId,
@@ -87,6 +92,10 @@ export async function createReviewHost(
             state: "connected",
             reviews: await reviews.list(),
           });
+        if (req.method === "POST" && path === "/v1/verify/completions") {
+          json(res, await completions.record(await body(req)));
+          return;
+        }
         const packet = path.match(/^\/v1\/verify\/reviews\/([a-f0-9]{64})$/);
         if (req.method === "GET" && packet)
           return jsonText(res, await reviews.packetText(packet[1]));

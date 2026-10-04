@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import {
   verificationBundleSchema,
-  hasReviewedAbilityAnswer,
   annotate,
   unknownLabels,
 } from "../shared/verification";
@@ -19,35 +18,143 @@ test.beforeEach(async ({ page }) => {
     };
   });
 });
-async function menu(page: Page) {
-  await page.locator(".verify-inbox").evaluate((e: HTMLDetailsElement) => {
-    e.open = true;
-  });
+async function recovery(page: Page) {
+  await page
+    .locator(".verify-recovery")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
 }
-async function open(page: Page, value = fixture) {
+async function open(page: Page, b = fixture) {
   await page.goto("/");
   await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await menu(page);
+  await recovery(page);
   await page.getByLabel("Import review JSON", { exact: true }).setInputFiles({
     name: "review.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(value)),
+    buffer: Buffer.from(JSON.stringify(b)),
   });
   await expect(
-    page.getByText(`Frame 1 of ${value.frames.length}`, { exact: true }),
+    page.getByText(`Frame 1 of ${b.frames.length}`, { exact: true }),
   ).toBeVisible();
+  await page
+    .locator(".verify-recovery")
+    .evaluate((e: HTMLDetailsElement) => (e.open = false));
 }
-async function exported(page: Page) {
+async function exported(page: Page, id?: string) {
+  await recovery(page);
+  if (id) await page.getByLabel("Backup batch").selectOption(id);
   const wait = page.waitForEvent("download");
   await page
-    .getByRole("button", { name: "Export review", exact: true })
-    .first()
+    .getByRole("button", { name: "Export backup", exact: true })
     .click();
-  return verificationBundleSchema.parse(
+  const result = verificationBundleSchema.parse(
     JSON.parse(await readFile((await (await wait).path())!, "utf8")),
   );
+  await page
+    .locator(".verify-recovery")
+    .evaluate((e: HTMLDetailsElement) => (e.open = false));
+  return result;
 }
-test("simple counts save before compare, survive reload, correct and roundtrip", async ({
+async function seed(page: Page, value: any) {
+  await page.evaluate(async (b) => {
+    await new Promise<void>((resolve, reject) => {
+      const r = indexedDB.open("101-verification", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("reviews");
+      r.onsuccess = () => {
+        const db = r.result,
+          tx = db.transaction("reviews", "readwrite");
+        tx.objectStore("reviews").put(b, "current");
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onerror = () => reject(tx.error);
+      };
+      r.onerror = () => reject(r.error);
+    });
+  }, value);
+}
+function summary(b: any) {
+  const text = JSON.stringify(b);
+  return {
+    packetId: createHash("sha256").update(b.id).digest("hex"),
+    reviewId: b.id,
+    title: b.batch?.title ?? b.id,
+    createdAt: "2026-10-04T20:00:00.000Z",
+    frameCount: b.frames.length,
+    bytes: Buffer.byteLength(text),
+    sha256: createHash("sha256").update(text).digest("hex"),
+  };
+}
+async function delivery(
+  page: Page,
+  b: any,
+  options: { offline?: () => boolean; log?: boolean } = {},
+) {
+  const item = summary(b);
+  let downloads = 0,
+    logs: any[] = [];
+  await page.route("**/api/verify/inbox", (r) =>
+    r.fulfill({
+      json: {
+        state: options.offline?.() ? "offline" : "connected",
+        reviews: options.offline?.() ? [] : [item],
+      },
+    }),
+  );
+  await page.route(`**/api/verify/reviews/${item.packetId}`, (r) => {
+    downloads++;
+    return r.fulfill({
+      body: JSON.stringify(b),
+      contentType: "application/json",
+    });
+  });
+  await page.route("**/api/verify/completions", (r) => {
+    const body = r.request().postDataJSON();
+    logs.push(body);
+    return options.log
+      ? r.fulfill({
+          json: {
+            schema: 1,
+            completionId: body.completionId,
+            reviewId: body.reviewId,
+            annotationsSha256: body.annotationsSha256,
+            loggedAt: "2026-10-04T22:00:00.000Z",
+          },
+        })
+      : r.fulfill({ status: 503, json: { error: "Old or offline Host" } });
+  });
+  return { downloads: () => downloads, logs };
+}
+async function queue(page: Page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+}
+
+test("queue distinguishes new, in-progress and completed work without file controls", async ({
+  page,
+}) => {
+  await delivery(page, fixture);
+  await queue(page);
+  const card = page.getByLabel(`Batch ${fixture.id}`, { exact: true });
+  await expect(card).toContainText("New");
+  await expect(card).toContainText("0 saved · 10 remaining");
+  await expect(
+    page.getByRole("button", { name: "Export backup" }),
+  ).not.toBeVisible();
+  await expect(page.getByLabel("Import review JSON")).not.toBeVisible();
+  await card.getByRole("button", { name: "Start batch" }).click();
+  await page
+    .getByLabel("Enemy minions count", { exact: true })
+    .selectOption("4");
+  await page.getByRole("button", { name: "Save & next", exact: true }).click();
+  await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "All batches", exact: true }).click();
+  await expect(card).toContainText("In progress");
+  await expect(card).toContainText("1 saved · 9 remaining");
+  await card.getByRole("button", { name: "Continue batch" }).click();
+  await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
+});
+test("saves before comparison; accessible navigation marks saved frames and corrections remain until completion", async ({
   page,
 }) => {
   const b = structuredClone(fixture),
@@ -59,7 +166,7 @@ test("simple counts save before compare, survive reload, correct and roundtrip",
       frameId: f.provenance.frameId,
       captureMonotonic: f.provenance.captureMonotonic,
       imageSha256: f.provenance.imageSha256,
-      sourceFile: "original-synthetic.json",
+      sourceFile: "synthetic.json",
       sourceSha256: "a".repeat(64),
       minions: { enemy: 5, ally: 0 },
     },
@@ -69,479 +176,280 @@ test("simple counts save before compare, survive reload, correct and roundtrip",
   await page
     .getByLabel("Enemy minions count", { exact: true })
     .selectOption("4");
-  await page
-    .getByLabel("Garen visible", { exact: true })
-    .selectOption("visible");
+  await expect(page.getByLabel("Frame navigation")).toBeDisabled();
   await expect(
-    page.getByRole("button", { name: "Skip to next frame" }),
+    page.getByRole("button", { name: "All batches" }),
   ).toBeDisabled();
   await page
-    .getByRole("button", { name: "Check answers", exact: true })
+    .getByRole("button", { name: "Save & compare", exact: true })
     .click();
-  await expect(
-    page.getByText("Saved · revision 1", { exact: true }),
-  ).toBeVisible();
-  await expect(page.getByLabel("Original detection comparison")).toBeVisible();
   await expect(
     page.getByText("You counted 1 fewer", { exact: true }),
   ).toBeVisible();
-  const original = await exported(page);
-  expect(original.annotations).toHaveLength(1);
-  expect(original.annotations[0].labels.minions.enemy.value).toBe(4);
-  expect(original.annotations[0].reviewedMedia).toBe("frame_only");
-  expect(original.annotations[0].editedFields).toContain("minions.enemy.value");
-  expect(original.annotations[0].editedFields).not.toContain("abilities.E");
-  await page.reload();
-  await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(
-    page.getByLabel("Enemy minions count", { exact: true }),
-  ).toHaveValue("4");
+  const first = await exported(page);
+  expect(first.annotations).toHaveLength(1);
+  expect(first.annotations[0].reviewedMedia).toBe("frame_only");
   await page
     .getByLabel("Enemy minions count", { exact: true })
     .selectOption("3");
-  await page.getByRole("button", { name: "Save & Next", exact: true }).click();
-  await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save & next", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Frame 1, saved", exact: true })
+    .click();
+  await expect(page.getByText("Already saved", { exact: true })).toBeVisible();
+  await expect(
+    page.getByLabel("Enemy minions count", { exact: true }),
+  ).toHaveValue("3");
   const updated = await exported(page);
-  expect(updated.annotations).toHaveLength(2);
-  expect(updated.annotations[0]).toEqual(original.annotations[0]);
+  expect(updated.annotations[0]).toEqual(first.annotations[0]);
   expect(updated.annotations[1].labels.minions.enemy.value).toBe(3);
-  await menu(page);
-  await page.getByLabel("Import review JSON", { exact: true }).setInputFiles({
-    name: "original.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(b)),
-  });
-  await page
-    .getByRole("button", { name: "Previous frame", exact: true })
-    .click();
-  await expect(
-    page.getByLabel("Enemy minions count", { exact: true }),
-  ).toHaveValue("3");
-  expect((await exported(page)).annotations).toEqual(updated.annotations);
 });
-test("unsaved drafts recover on reload/tab switches; failed save keeps frame and answers", async ({
+test("completion is atomic, locked, logged on Mac and deduplicated after reload", async ({
   page,
 }) => {
-  await open(page);
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("4");
-  await page
-    .getByRole("button", { name: "Check answers", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Previous frame", exact: true })
-    .isDisabled();
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("3");
-  await page.getByRole("button", { name: "Play 1v1s", exact: true }).click();
-  await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(
-    page.getByLabel("Enemy minions count", { exact: true }),
-  ).toHaveValue("3");
-  await page.reload();
-  await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(
-    page.getByLabel("Enemy minions count", { exact: true }),
-  ).toHaveValue("3");
-  await expect(page.getByText(/Unsaved answers restored/)).toBeVisible();
-  await page.evaluate(() => {
-    const original = IDBDatabase.prototype.transaction;
-    IDBDatabase.prototype.transaction = function (...args: any[]) {
-      if (args[1] === "readwrite")
-        throw new DOMException(
-          "Injected storage failure",
-          "QuotaExceededError",
-        );
-      return original.apply(this, args as any);
-    };
-  });
-  await page.getByRole("button", { name: "Save & Next", exact: true }).click();
-  await expect(page.getByText(/Answers were not saved/)).toBeVisible();
-  await expect(page.getByText("Frame 1 of 10", { exact: true })).toBeVisible();
-  await expect(
-    page.getByLabel("Enemy minions count", { exact: true }),
-  ).toHaveValue("3");
-  const backup = await exported(page);
-  expect(backup.annotations.map((a) => a.labels.minions.enemy.value)).toEqual([
-    4, 3,
-  ]);
-  await expect(page.getByText(/still unsaved locally/)).toBeVisible();
-  await page.reload();
-  await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await page.getByRole("button", { name: "Save & Next", exact: true }).click();
-  await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
-  expect(
-    (await exported(page)).annotations.map((a) => a.labels.minions.enemy.value),
-  ).toEqual([4, 3]);
-});
-test("repeated clicks do not create duplicate revisions and predictions stay hidden until commit", async ({
-  page,
-}) => {
-  await open(page);
+  const b = {
+    ...structuredClone(fixture),
+    id: "short-batch",
+    frames: fixture.frames.slice(0, 2),
+  };
+  const route = await delivery(page, b, { log: true });
+  await queue(page);
+  await page.getByRole("button", { name: "Start batch" }).click();
   await page
     .getByLabel("Friendly minions count", { exact: true })
-    .selectOption("0");
-  await page.evaluate(() => {
-    const d = Object.getOwnPropertyDescriptor(
-      IDBTransaction.prototype,
-      "oncomplete",
-    )!;
-    Object.defineProperty(IDBTransaction.prototype, "oncomplete", {
-      ...d,
-      set(fn: any) {
-        d.set!.call(this, (e: Event) =>
-          setTimeout(() => fn.call(this, e), 150),
-        );
-      },
-    });
-  });
+    .selectOption("6");
+  await page.getByRole("button", { name: "Save & next", exact: true }).click();
+  await expect(page.getByText("Frame 2 of 2", { exact: true })).toBeVisible();
   await page
-    .getByRole("button", { name: "Check answers", exact: true })
-    .evaluate((b: HTMLButtonElement) => {
-      b.click();
-      b.click();
+    .getByLabel("Enemy minions count", { exact: true })
+    .selectOption("0");
+  await page
+    .getByRole("button", { name: "Save & complete batch", exact: true })
+    .evaluate((e: HTMLButtonElement) => {
+      e.click();
+      e.click();
     });
-  await expect(page.getByLabel("Original detection comparison")).toHaveCount(0);
-  await expect(
-    page.getByText("Saved · revision 1", { exact: true }),
-  ).toBeVisible();
-  const saved = await exported(page);
-  expect(saved.annotations).toHaveLength(1);
-  expect(saved.annotations[0].labels.minions.ally.value).toBe(0);
-  await page.getByRole("button", { name: "Save & Next", exact: true }).click();
-  expect((await exported(page)).annotations).toHaveLength(1);
-});
-test("still review has no clips or temporal questions but preserves original evidence", async ({
-  page,
-}) => {
-  await open(page);
-  for (let i = 0; i < 4; i++)
-    await page
-      .getByRole("button", { name: "Skip to next frame", exact: true })
-      .click();
-  await expect(
-    page.getByText("Label THIS image", { exact: true }),
-  ).toBeVisible();
-  await expect(page.locator("video")).toHaveCount(0);
-  await expect(page.getByText(/Optional clip/)).toHaveCount(0);
-  await expect(page.getByLabel("E ability use", { exact: true })).toHaveCount(
+  const history = page.getByLabel("Completed batch short-batch", {
+    exact: true,
+  });
+  await expect(history).toContainText("Logged on Mac");
+  await expect(page.getByRole("button", { name: "Start batch" })).toHaveCount(
     0,
   );
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("ambiguous");
-  await page
-    .getByRole("button", { name: "Check answers", exact: true })
-    .click();
-  const saved = await exported(page);
-  expect(saved.frames).toEqual(fixture.frames);
-  expect(saved.annotations.at(-1)?.reviewedMedia).toBe("frame_only");
-  expect(
-    saved.annotations
-      .at(-1)
-      ?.answeredFields?.some((f) => f.startsWith("abilities.")),
-  ).toBe(false);
+  await expect(page.getByLabel("Enemy minions count")).toHaveCount(0);
+  const saved = await exported(page, b.id);
+  expect(saved.annotations).toHaveLength(2);
+  expect(route.logs).toHaveLength(1);
+  expect(route.logs[0]).not.toHaveProperty("annotations");
+  expect(route.logs[0]).not.toHaveProperty("frames");
+  expect(route.logs[0].annotationsSha256).toBe(
+    createHash("sha256")
+      .update(JSON.stringify(saved.annotations))
+      .digest("hex"),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await expect(history).toContainText("Logged on Mac");
+  expect(route.downloads()).toBe(1);
+  expect((await exported(page, b.id)).annotations).toEqual(saved.annotations);
+  const changed = structuredClone(saved);
+  changed.annotations.push({
+    ...changed.annotations[0],
+    revision: 2,
+    savedAt: "2026-10-04T23:00:00.000Z",
+  });
+  await recovery(page);
+  await page.getByLabel("Import review JSON").setInputFiles({
+    name: "changed.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(changed)),
+  });
+  await expect(page.getByText(/completed and locked/).first()).toBeVisible();
+  expect((await exported(page, b.id)).annotations).toEqual(saved.annotations);
 });
-test("automatic inbox deduplicates and resumes labels offline without imports or replacement", async ({
+test("offline completion remains pending across restart and retries same log after reconnect", async ({
   page,
 }) => {
-  const b = structuredClone(fixture);
-  b.id = "queued-review";
-  const text = JSON.stringify(b),
-    sha = createHash("sha256").update(text).digest("hex"),
-    packetId = "b".repeat(64);
+  await page.clock.install();
+  const b = {
+    ...structuredClone(fixture),
+    id: "offline-completion",
+    frames: fixture.frames.slice(0, 1),
+  };
   let offline = false;
-  await page.route("**/api/verify/inbox", (route) =>
-    route.fulfill({
-      json: {
-        state: offline ? "offline" : "connected",
-        reviews: offline
-          ? []
-          : [
-              {
-                packetId,
-                reviewId: b.id,
-                title: "Curated test",
-                createdAt: "2026-10-04T16:02:30.120Z",
-                frameCount: 10,
-                bytes: Buffer.byteLength(text),
-                sha256: sha,
-              },
-            ],
-      },
-    }),
-  );
-  let downloads = 0;
-  await page.route(`**/api/verify/reviews/${packetId}`, (route) => {
-    downloads++;
-    return route.fulfill({ contentType: "application/json", body: text });
-  });
-  await page.goto("/");
-  await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(page.getByText("Frame 1 of 10", { exact: true })).toBeVisible();
-  await page
-    .getByLabel("Friendly minions count", { exact: true })
-    .selectOption("5");
-  await page.getByRole("button", { name: "Save & Next", exact: true }).click();
-  const original = await exported(page);
-  expect(original.annotations[0].labels.minions.ally.value).toBe(5);
+  await delivery(page, b, { offline: () => offline });
+  await queue(page);
+  await page.getByRole("button", { name: "Start batch" }).click();
   offline = true;
+  await page
+    .getByRole("button", { name: "Save & complete batch", exact: true })
+    .click();
+  const row = page.getByLabel("Completed batch offline-completion", {
+    exact: true,
+  });
+  await expect(row).toContainText("Pending Mac confirmation");
+  const saved = await exported(page, b.id);
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
-  await menu(page);
-  await expect(
-    page.getByText(/Mac Host offline or not connected/),
-  ).toBeVisible();
-  expect((await exported(page)).annotations).toEqual(original.annotations);
+  await expect(row).toContainText("Pending Mac confirmation");
+  let log: any;
+  await page.route("**/api/verify/completions", (r) => {
+    log = r.request().postDataJSON();
+    return r.fulfill({
+      json: {
+        schema: 1,
+        completionId: log.completionId,
+        reviewId: log.reviewId,
+        annotationsSha256: log.annotationsSha256,
+        loggedAt: "2026-10-04T22:00:00.000Z",
+      },
+    });
+  });
   offline = false;
+  await page.clock.runFor(15000);
+  await expect(row).toContainText("Logged on Mac");
+  expect((await exported(page, b.id)).annotations).toEqual(saved.annotations);
+});
+test("save failure on final frame does not advance, complete or submit and drafts survive reload", async ({
+  page,
+}) => {
+  const b = {
+    ...structuredClone(fixture),
+    id: "save-failure",
+    frames: fixture.frames.slice(0, 1),
+  };
+  const route = await delivery(page, b, { log: true });
+  await queue(page);
+  await page.getByRole("button", { name: "Start batch" }).click();
+  await page
+    .getByLabel("Enemy minions count", { exact: true })
+    .selectOption("3");
+  await page.evaluate(() => {
+    const orig = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args: any[]) {
+      if (args[1] === "readwrite")
+        throw new DOMException("Injected failure", "QuotaExceededError");
+      return orig.apply(this, args as any);
+    };
+  });
+  await page
+    .getByRole("button", { name: "Save & complete batch", exact: true })
+    .click();
+  await expect(page.getByText(/Answers were not saved/)).toBeVisible();
+  await expect(page.getByText("Frame 1 of 1", { exact: true })).toBeVisible();
+  expect(route.logs).toHaveLength(0);
+  await expect(
+    page.getByLabel("Enemy minions count", { exact: true }),
+  ).toHaveValue("3");
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
-  expect(downloads).toBe(1);
-  expect((await exported(page)).annotations).toEqual(original.annotations);
+  await expect(page.getByText(/Unsaved answers restored/)).toBeVisible();
+  await page
+    .getByRole("button", { name: "Save & complete batch", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Completed batch save-failure", { exact: true }),
+  ).toContainText("Logged on Mac");
 });
-test("real 0.1.61 export keeps all 14 old records, media, unknowns and still-only caveat", async ({
+test("legacy complete current-only profile migrates to locked history preserving all actual 14 records and media", async ({
   page,
 }) => {
   test.skip(
     !process.env.ONE01_REAL_REVIEW,
-    "Private compatibility input is supplied locally; never committed.",
+    "Local private compatibility evidence only",
   );
-  const raw = await readFile(process.env.ONE01_REAL_REVIEW!, "utf8"),
-    b = JSON.parse(raw);
-  const hash = createHash("sha256").update(raw).digest("hex");
-  expect(Buffer.byteLength(raw)).toBe(3019769);
-  expect(hash).toBe(
+  const bytes = await readFile(process.env.ONE01_REAL_REVIEW!),
+    b = JSON.parse(bytes.toString());
+  expect(createHash("sha256").update(bytes).digest("hex")).toBe(
     "e4794490cb6a697a9908bcafb6a18b2081ee5a1cbb88a3422ab403a2304961f1",
   );
   await page.goto("/");
-  // Reproduce 0.1.61's existing profile, not a new-version import.
-  await page.evaluate(async (value) => {
-    await new Promise<void>((resolve, reject) => {
-      const r = indexedDB.open("101-verification", 1);
-      r.onupgradeneeded = () => r.result.createObjectStore("reviews");
-      r.onsuccess = () => {
-        const db = r.result,
-          tx = db.transaction("reviews", "readwrite");
-        tx.objectStore("reviews").put(value, "current");
-        tx.oncomplete = () => {
-          db.close();
-          resolve();
-        };
-        tx.onerror = () => reject(tx.error);
-      };
-      r.onerror = () => reject(r.error);
-    });
-    localStorage.setItem("101-verification-v1-cursor", "0");
-  }, b);
+  await seed(page, b);
   await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(
-    page.getByText("10 of 10 frames saved", { exact: true }),
-  ).toBeVisible();
-  await expect(page.getByLabel("ally display color")).toHaveCount(0);
-  const before = await exported(page);
+  const row = page.getByLabel(`Completed batch ${b.id}`, { exact: true });
+  await expect(row).toContainText("Earlier review · saved locally");
+  await expect(row).toContainText(
+    "No submission or Mac acknowledgment is assumed",
+  );
+  await expect(page.getByLabel("Enemy minions count")).toHaveCount(0);
+  await expect(page.locator("video")).toHaveCount(0);
+  const before = await exported(page, b.id);
   expect(before.annotations).toEqual(b.annotations);
   expect(before.frames).toEqual(b.frames);
-  await page
-    .getByRole("button", { name: "Check answers", exact: true })
-    .click();
-  await expect(
-    page.getByText(/Recorded perception status: Not ready/),
-  ).toBeVisible();
-  await expect(
-    page
-      .getByLabel("Original detection comparison")
-      .getByRole("cell", { name: "Not recorded", exact: true }),
-  ).toHaveCount(4);
-  expect((await exported(page)).annotations).toEqual(b.annotations);
-  for (let i = 0; i < 7; i++)
-    await page
-      .getByRole("button", { name: "Skip to next frame", exact: true })
-      .click();
-  await expect(page.locator("video")).toHaveCount(0);
-  await expect(page.getByLabel("E ability use", { exact: true })).toHaveCount(
-    0,
-  );
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(page.getByText("Frame 8 of 10", { exact: true })).toBeVisible();
-  expect((await exported(page)).annotations).toEqual(b.annotations);
-  await page
-    .getByLabel("Friendly minions count", { exact: true })
-    .selectOption("7");
-  await page
-    .getByRole("button", { name: "Check answers", exact: true })
-    .click();
-  const corrected = await exported(page);
-  expect(corrected.annotations.slice(0, 14)).toEqual(b.annotations);
-  expect(corrected.annotations.at(-1)?.reviewedMedia).toBe("frame_only");
-  expect(corrected.annotations.at(-1)?.labels.abilities.E).toBe("observed");
-  expect(corrected.annotations.at(-1)?.editedFields).not.toContain(
-    "abilities.E",
-  );
-  expect(hasReviewedAbilityAnswer(corrected.annotations.at(-1)!, "E")).toBe(
-    false,
-  );
-  await page.reload();
-  await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(page.getByText("Frame 8 of 10", { exact: true })).toBeVisible();
-  expect((await exported(page)).annotations).toEqual(corrected.annotations);
+  await expect(row).toContainText("Earlier review");
+  expect((await exported(page, b.id)).annotations).toEqual(b.annotations);
   expect(
     createHash("sha256")
       .update(await readFile(process.env.ONE01_REAL_REVIEW!))
       .digest("hex"),
-  ).toBe(hash);
+  ).toBe(createHash("sha256").update(bytes).digest("hex"));
 });
-
-test("malformed, oversized and conflicting history imports leave saved labels intact", async ({
-  page,
-}) => {
-  await open(page);
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("ambiguous");
-  await page
-    .getByRole("button", { name: "Check answers", exact: true })
-    .click();
-  const saved = await exported(page);
-  expect(saved.annotations[0].labels.minions.enemy.value).toBeNull();
-  await menu(page);
-  const input = page.getByLabel("Import review JSON", { exact: true });
-  for (const [name, buffer, message] of [
-    ["broken.json", Buffer.from("{"), /Invalid review file/],
-    ["large.json", Buffer.alloc(25_000_001, 32), /too large/],
-    [
-      "bad-media.json",
-      Buffer.from(
-        JSON.stringify({
-          ...fixture,
-          frames: fixture.frames.map((f: any) => ({
-            ...f,
-            image: "data:image/png;base64,Yg==",
-          })),
-        }),
-      ),
-      /media content/,
-    ],
-  ] as const) {
-    await input.setInputFiles({ name, mimeType: "application/json", buffer });
-    await expect(
-      page.getByRole("status").filter({ hasText: message }),
-    ).toBeVisible();
-    expect((await exported(page)).annotations).toEqual(saved.annotations);
-  }
-  const conflict = structuredClone(saved);
-  conflict.annotations[0].labels.garen = "visible";
-  await input.setInputFiles({
-    name: "conflict.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(conflict)),
-  });
-  await expect(
-    page.getByText(/Different saved answers share this revision/),
-  ).toBeVisible();
-  expect((await exported(page)).annotations).toEqual(saved.annotations);
-});
-
-test("failed inbox packets are bounded and rotated, then recover on reconnect", async ({
+test("late arrivals cannot replace unsaved work; duplicate delivery resumes offline without new revisions", async ({
   page,
 }) => {
   await page.clock.install();
-  const reviews = Array.from({ length: 4 }, (_, i) => ({
-    ...structuredClone(fixture),
-    id: `inbox-${i}`,
-  }));
-  const texts = reviews.map((b) => JSON.stringify(b));
-  const items = reviews.map((b, i) => ({
-    packetId: String(i + 1).repeat(64),
-    reviewId: b.id,
-    title: `Review ${i}`,
-    createdAt: "2026-10-04T16:02:30.120Z",
-    frameCount: 10,
-    bytes: Buffer.byteLength(texts[i]),
-    sha256: createHash("sha256").update(texts[i]).digest("hex"),
-  }));
-  let working = false;
-  const attempts: number[] = [];
-  await page.route("**/api/verify/inbox", (route) =>
-    route.fulfill({ json: { state: "connected", reviews: items } }),
-  );
-  await page.route("**/api/verify/reviews/*", (route) => {
-    const i = items.findIndex((item) =>
-      route.request().url().endsWith(item.packetId),
-    );
-    attempts.push(i);
-    if (!working && i === 0) return route.abort("connectionreset");
-    if (!working && i === 1)
-      return route.fulfill({ status: 404, body: "unavailable" });
-    return route.fulfill({
-      body: !working && i === 2 ? "{}" : texts[i],
-      contentType: "application/json",
-    });
-  });
-  await page.goto("/");
-  await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect.poll(() => attempts.length).toBe(3);
-  await menu(page);
-  await expect(
-    page.getByText(/Some review media is unavailable/),
-  ).toBeVisible();
-  await page.clock.runFor(15000);
-  await expect(page.getByText("Frame 1 of 10", { exact: true })).toBeVisible();
-  expect(attempts.slice(3)).toEqual([3, 0, 1]);
-  await page
-    .getByLabel("Friendly minions count", { exact: true })
-    .selectOption("5");
-  await page.getByRole("button", { name: "Save & Next", exact: true }).click();
-  const before = await exported(page);
-  working = true;
-  await page.clock.runFor(15000);
-  await expect(page.getByLabel("Saved reviews").locator("option")).toHaveCount(
-    5,
-  );
-  expect((await exported(page)).annotations).toEqual(before.annotations);
-  expect(await page.getByLabel("Saved reviews").inputValue()).toBe("inbox-3");
-});
-
-test("inbox repairs missing local media without losing labels or inheriting reviewer identity", async ({
-  page,
-}) => {
-  const original = structuredClone(fixture),
-    text = JSON.stringify(original),
-    packetId = "e".repeat(64);
+  const fresh = { ...structuredClone(fixture), id: "new-arrival" };
+  let arrives = false,
+    offline = false;
+  const item = summary(fresh);
   let downloads = 0;
-  await page.route("**/api/verify/inbox", (route) =>
-    route.fulfill({
+  await page.route("**/api/verify/inbox", (r) =>
+    r.fulfill({
       json: {
-        state: "connected",
-        reviews: [
-          {
-            packetId,
-            reviewId: original.id,
-            title: "Recovered review",
-            createdAt: "2026-10-04T16:02:30.120Z",
-            frameCount: 10,
-            bytes: Buffer.byteLength(text),
-            sha256: createHash("sha256").update(text).digest("hex"),
-          },
-        ],
+        state: offline ? "offline" : "connected",
+        reviews: arrives && !offline ? [item] : [],
       },
     }),
   );
-  await page.route(`**/api/verify/reviews/${packetId}`, (route) => {
+  await page.route(`**/api/verify/reviews/${item.packetId}`, (r) => {
     downloads++;
-    return route.fulfill({ body: text, contentType: "application/json" });
+    return r.fulfill({
+      body: JSON.stringify(fresh),
+      contentType: "application/json",
+    });
   });
-  await page.goto("/");
+  await open(page);
+  await page
+    .getByLabel("Enemy minions count", { exact: true })
+    .selectOption("6");
+  arrives = true;
+  await page.clock.runFor(15000);
+  await expect(
+    page.getByLabel("Enemy minions count", { exact: true }),
+  ).toHaveValue("6");
+  await page.getByRole("button", { name: "Save & next", exact: true }).click();
+  const before = await exported(page);
+  await page.getByRole("button", { name: "All batches" }).click();
+  await expect(
+    page.getByLabel("Batch new-arrival", { exact: true }),
+  ).toContainText("New");
+  await page
+    .getByLabel(`Batch ${fixture.id}`, { exact: true })
+    .getByRole("button", { name: "Continue batch" })
+    .click();
+  await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
+  offline = true;
+  await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(page.getByText("Frame 1 of 10", { exact: true })).toBeVisible();
+  await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
+  expect((await exported(page)).annotations).toEqual(before.annotations);
+  offline = false;
+  await page.clock.runFor(15000);
+  expect(downloads).toBe(1);
+});
+test("inbox repairs missing media while retaining partial legacy labels and reviewer separation", async ({
+  page,
+}) => {
+  const b = structuredClone(fixture);
+  const route = await delivery(page, b);
+  await queue(page);
+  await page.getByRole("button", { name: "Start batch" }).click();
   await page
     .getByLabel("Friendly minions count", { exact: true })
     .selectOption("5");
-  await page.getByRole("button", { name: "Save & Next", exact: true }).click();
+  await page.getByRole("button", { name: "Save & next", exact: true }).click();
   const before = await exported(page);
   await page.evaluate(async (id) => {
     localStorage.removeItem("101-verification-v1-reviewer");
@@ -550,12 +458,12 @@ test("inbox repairs missing local media without losing labels or inheriting revi
       r.onsuccess = () => {
         const db = r.result,
           tx = db.transaction("reviews", "readwrite"),
-          store = tx.objectStore("reviews");
-        for (const key of ["current", `review:${id}`]) {
-          const value = store.get(key);
-          value.onsuccess = () => {
-            delete value.result.frames[0].image;
-            store.put(value.result, key);
+          s = tx.objectStore("reviews");
+        for (const k of ["current", `review:${id}`]) {
+          const v = s.get(k);
+          v.onsuccess = () => {
+            delete v.result.frames[0].image;
+            s.put(v.result, k);
           };
         }
         tx.oncomplete = () => {
@@ -565,66 +473,98 @@ test("inbox repairs missing local media without losing labels or inheriting revi
         tx.onerror = () => reject(tx.error);
       };
     });
-  }, original.id);
+  }, b.id);
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Continue batch" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Continue batch" }).click();
   await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
-  expect(downloads).toBe(2);
+  expect(route.downloads()).toBe(2);
   expect((await exported(page)).annotations).toEqual(before.annotations);
-  await page
-    .getByLabel("Friendly minions count", { exact: true })
-    .selectOption("3");
-  await page
-    .getByRole("button", { name: "Check answers", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Save & compare" }).click();
   const after = await exported(page);
   expect(after.annotations[0]).toEqual(before.annotations[0]);
   expect(after.annotations[1].reviewerId).not.toBe(
     before.annotations[0].reviewerId,
   );
 });
-
-test("switching reviews keeps independent cursors and corrections; conflicting import is refused", async ({
+test("malformed, oversized and conflicting imports cannot replace saved labels", async ({
   page,
 }) => {
   await open(page);
   await page
-    .getByLabel("Friendly minions count", { exact: true })
-    .selectOption("6");
-  await page.getByRole("button", { name: "Save & Next", exact: true }).click();
-  const first = await exported(page),
-    other = structuredClone(fixture);
-  other.id = "another-review";
-  await menu(page);
-  await page.getByLabel("Import review JSON", { exact: true }).setInputFiles({
-    name: "other.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(other)),
-  });
-  await expect(page.getByText("Frame 1 of 10", { exact: true })).toBeVisible();
-  await page
-    .getByLabel("Saved reviews", { exact: true })
-    .selectOption(first.id);
-  await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
-  expect((await exported(page)).annotations).toEqual(first.annotations);
-  const conflict = structuredClone(fixture);
-  conflict.frames[0].provenance.frameId++;
-  await page.getByLabel("Import review JSON", { exact: true }).setInputFiles({
-    name: "conflict.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(conflict)),
-  });
-  await expect(page.getByText(/different source frames/)).toBeVisible();
-  expect((await exported(page)).annotations).toEqual(first.annotations);
+    .getByLabel("Enemy minions count", { exact: true })
+    .selectOption("ambiguous");
+  await page.getByRole("button", { name: "Save & compare" }).click();
+  const before = await exported(page);
+  await recovery(page);
+  const input = page.getByLabel("Import review JSON");
+  for (const [name, buffer, message] of [
+    ["bad.json", Buffer.from("{"), /Invalid review file/],
+    ["big.json", Buffer.alloc(25000001, 32), /too large/],
+    [
+      "changed.json",
+      Buffer.from(
+        JSON.stringify({
+          ...before,
+          annotations: before.annotations.map((a) => ({
+            ...a,
+            labels: { ...a.labels, garen: "visible" },
+          })),
+        }),
+      ),
+      /Different saved answers share this revision/,
+    ],
+  ] as const) {
+    await input.setInputFiles({ name, mimeType: "application/json", buffer });
+    await expect(page.getByText(message).first()).toBeVisible();
+    expect((await exported(page)).annotations).toEqual(before.annotations);
+    await recovery(page);
+  }
 });
-
-test("a first inbox arrival preserves a legacy save committed during its download", async ({
+test("failed packet attempts stay bounded and rotated; later batches arrive", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const bs = Array.from({ length: 4 }, (_, i) => ({
+      ...structuredClone(fixture),
+      id: `retry-${i}`,
+    })),
+    items = bs.map(summary);
+  let working = false;
+  const attempts: number[] = [];
+  await page.route("**/api/verify/inbox", (r) =>
+    r.fulfill({ json: { state: "connected", reviews: items } }),
+  );
+  await page.route("**/api/verify/reviews/*", (r) => {
+    const i = items.findIndex((item) =>
+      r.request().url().endsWith(item.packetId),
+    );
+    attempts.push(i);
+    return !working && i < 3
+      ? r.fulfill({ status: 404 })
+      : r.fulfill({
+          body: JSON.stringify(bs[i]),
+          contentType: "application/json",
+        });
+  });
+  await queue(page);
+  await expect.poll(() => attempts.length).toBe(3);
+  await page.clock.runFor(15000);
+  await expect(page.getByLabel("Batch retry-3", { exact: true })).toBeVisible();
+  expect(attempts.slice(3)).toEqual([3, 0, 1]);
+  working = true;
+  await page.clock.runFor(15000);
+  await expect(page.locator(".verify-batch-card")).toHaveCount(4);
+});
+test("legacy concurrent current-only save is preserved during first packet arrival", async ({
   page,
 }) => {
   const b = structuredClone(fixture),
-    text = JSON.stringify(b),
-    packetId = "f".repeat(64);
-  const labels = unknownLabels();
+    item = summary(b),
+    labels = unknownLabels();
   labels.minions.enemy = { certainty: "counted", value: 4, color: "unknown" };
   const legacy = annotate(
     b,
@@ -634,118 +574,133 @@ test("a first inbox arrival preserves a legacy save committed during its downloa
   );
   let started = false,
     release!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route("**/api/verify/inbox", (route) =>
-    route.fulfill({
-      json: {
-        state: "connected",
-        reviews: [
-          {
-            packetId,
-            reviewId: b.id,
-            title: "Concurrent legacy save",
-            createdAt: "2026-10-04T16:02:30.120Z",
-            frameCount: 10,
-            bytes: Buffer.byteLength(text),
-            sha256: createHash("sha256").update(text).digest("hex"),
-          },
-        ],
-      },
-    }),
+  const pending = new Promise<void>((r) => (release = r));
+  await page.route("**/api/verify/inbox", (r) =>
+    r.fulfill({ json: { state: "connected", reviews: [item] } }),
   );
-  await page.route(`**/api/verify/reviews/${packetId}`, async (route) => {
+  await page.route(`**/api/verify/reviews/${item.packetId}`, async (r) => {
     started = true;
     await pending;
-    await route.fulfill({ body: text, contentType: "application/json" });
-  });
-  await page.goto("/");
-  await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect.poll(() => started).toBe(true);
-  await page.evaluate(async (value) => {
-    await new Promise<void>((resolve, reject) => {
-      const r = indexedDB.open("101-verification", 1);
-      r.onsuccess = () => {
-        const db = r.result,
-          tx = db.transaction("reviews", "readwrite");
-        tx.objectStore("reviews").put(value, "current");
-        tx.oncomplete = () => {
-          db.close();
-          resolve();
-        };
-        tx.onerror = () => reject(tx.error);
-      };
+    await r.fulfill({
+      body: JSON.stringify(b),
+      contentType: "application/json",
     });
-  }, legacy);
+  });
+  await queue(page);
+  await expect.poll(() => started).toBe(true);
+  await seed(page, legacy);
   release();
   await expect(
-    page.getByLabel("Enemy minions count", { exact: true }),
-  ).toHaveValue("4");
-  expect((await exported(page)).annotations).toEqual(legacy.annotations);
-  await page.reload();
-  await page.getByRole("button", { name: "Verify", exact: true }).click();
+    page.getByRole("button", { name: "Continue batch" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Continue batch" }).click();
+  await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
   expect((await exported(page)).annotations).toEqual(legacy.annotations);
 });
-
-test("a late review arrival is obvious but cannot replace unsaved answers", async ({
+test("incorrect Mac acknowledgment leaves completion pending and locked", async ({
   page,
 }) => {
-  await page.clock.install();
-  const fresh = structuredClone(fixture);
-  fresh.id = "later-batch";
-  const text = JSON.stringify(fresh),
-    packetId = "a".repeat(64);
-  let arrives = false;
-  await page.route("**/api/verify/inbox", (route) =>
-    route.fulfill({
+  const b = {
+    ...structuredClone(fixture),
+    id: "bad-ack",
+    frames: fixture.frames.slice(0, 1),
+  };
+  await delivery(page, b);
+  await page.route("**/api/verify/completions", (r) =>
+    r.fulfill({
       json: {
-        state: "connected",
-        reviews: arrives
-          ? [
-              {
-                packetId,
-                reviewId: fresh.id,
-                title: "New stills",
-                createdAt: "2026-10-04T20:00:00.000Z",
-                frameCount: fresh.frames.length,
-                bytes: Buffer.byteLength(text),
-                sha256: createHash("sha256").update(text).digest("hex"),
-              },
-            ]
-          : [],
+        schema: 1,
+        completionId: crypto.randomUUID(),
+        reviewId: b.id,
+        annotationsSha256: "a".repeat(64),
+        loggedAt: "2026-10-04T22:00:00.000Z",
       },
     }),
   );
-  await page.route(`**/api/verify/reviews/${packetId}`, (route) =>
-    route.fulfill({ body: text, contentType: "application/json" }),
-  );
-  await open(page);
-  await page.locator(".verify-inbox").evaluate((e: HTMLDetailsElement) => {
-    e.open = false;
+  await queue(page);
+  await page.getByRole("button", { name: "Start batch" }).click();
+  await page.getByRole("button", { name: "Save & complete batch" }).click();
+  await expect(
+    page.getByLabel("Completed batch bad-ack", { exact: true }),
+  ).toContainText("Pending Mac confirmation");
+  await expect(page.getByLabel("Enemy minions count")).toHaveCount(0);
+});
+
+test("completion in another tab prevents a stale correction from changing locked labels", async ({
+  page,
+  context,
+}) => {
+  const b = {
+    ...structuredClone(fixture),
+    id: "two-tab-lock",
+    frames: fixture.frames.slice(0, 1),
+  };
+  await delivery(page, b, { log: true });
+  await queue(page);
+  await page.getByRole("button", { name: "Start batch" }).click();
+  const other = await context.newPage();
+  await other.addInitScript(() => {
+    (window as any).desktop101 = {
+      platform: "win32",
+      status: async () => ({ version: "test", phase: "idle" }),
+      subscribe: () => () => {},
+    };
   });
+  await other.route("**/api/verify/inbox", (r) =>
+    r.fulfill({ json: { state: "offline", reviews: [] } }),
+  );
+  await queue(other);
+  await expect(
+    other.getByLabel("Enemy minions count", { exact: true }),
+  ).toBeVisible();
+  await other
+    .getByLabel("Enemy minions count", { exact: true })
+    .selectOption("9");
   await page
     .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("6");
-  arrives = true;
-  await page.clock.runFor(15000);
-  const next = page.getByRole("button", {
-    name: "Open next review",
-    exact: true,
-  });
-  await expect(next).toBeVisible();
-  await expect(next).toBeDisabled();
+    .selectOption("3");
+  await page.getByRole("button", { name: "Save & complete batch" }).click();
   await expect(
-    page.getByLabel("Enemy minions count", { exact: true }),
-  ).toHaveValue("6");
-  await page
-    .getByRole("button", { name: "Check answers", exact: true })
-    .click();
-  const saved = await exported(page);
-  await expect(next).toBeEnabled();
-  await next.click();
-  await expect(page.getByLabel("Saved reviews")).toHaveValue(fresh.id);
-  await menu(page);
-  await page.getByLabel("Saved reviews").selectOption(saved.id);
-  expect((await exported(page)).annotations).toEqual(saved.annotations);
+    page.getByLabel("Completed batch two-tab-lock", { exact: true }),
+  ).toBeVisible();
+  await other.getByRole("button", { name: "Save & complete batch" }).click();
+  await expect(other.getByText(/completed and locked/).first()).toBeVisible();
+  const saved = await exported(page, b.id);
+  expect(saved.annotations).toHaveLength(1);
+  expect(saved.annotations[0].labels.minions.enemy.value).toBe(3);
+  await other.close();
+});
+
+test("partial legacy labels are bound to the original delivered packet before completion is logged", async ({
+  page,
+}) => {
+  const original = {
+    ...structuredClone(fixture),
+    id: "partial-legacy",
+    frames: fixture.frames.slice(0, 2),
+  };
+  const prior = annotate(
+    original,
+    original.frames[0].id,
+    { ...unknownLabels(), notes: "Preserved earlier label" },
+    "2026-10-04T12:00:00.000Z",
+  );
+  const route = await delivery(page, original, { log: true });
+  await page.goto("/");
+  await seed(page, prior);
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Continue batch" }),
+  ).toBeVisible();
+  await expect.poll(route.downloads).toBe(1);
+  await page.getByRole("button", { name: "Continue batch" }).click();
+  await expect(page.getByText("Frame 2 of 2", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save & complete batch" }).click();
+  await expect(
+    page.getByLabel("Completed batch partial-legacy", { exact: true }),
+  ).toContainText("Logged on Mac");
+  const saved = await exported(page, original.id);
+  expect(saved.annotations[0]).toEqual(prior.annotations[0]);
+  expect(saved.frames).toEqual(original.frames);
+  expect(route.logs).toHaveLength(1);
 });

@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Lock,
+  Inbox,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+import {
   annotate,
   confirmedTeamColors,
   latestAnnotation,
@@ -13,16 +22,21 @@ import {
 } from "../../shared/verification";
 import {
   readVerification,
-  listVerifications,
   storeVerification,
+  listBatches,
+  readBatchState,
+  recordCompletionReceipt,
 } from "../../shared/verification-store";
-import { reviewInboxSchema } from "../../shared/review-inbox";
 import {
-  receiveInboxReviews,
-  type InboxRow,
-} from "../../shared/verification-sync";
+  annotationDigest,
+  firstUnsavedFrame,
+  savedFrameCount,
+  type BatchSummary,
+  type BatchState,
+} from "../../shared/verification-batch";
+import { reviewInboxSchema } from "../../shared/review-inbox";
+import { receiveInboxReviews } from "../../shared/verification-sync";
 import "./Verify.css";
-
 const key = "101-verification-v1";
 const equal = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -61,65 +75,57 @@ function changedFields(a: VerificationLabels, b: VerificationLabels) {
     for (const field of ["certainty", "value", "color"] as const)
       if (a.minions[team][field] !== b.minions[team][field])
         out.push(`minions.${team}.${field}`);
-  for (const k of ["Q", "W", "E", "R"] as const)
-    if (a.abilities[k] !== b.abilities[k]) out.push(`abilities.${k}`);
   for (const k of ["garen", "notes"] as const) if (a[k] !== b[k]) out.push(k);
   return out;
 }
-
+const historyStatus = (b: BatchSummary) =>
+  b.state.origin === "legacy"
+    ? "Earlier review · saved locally"
+    : b.state.receipt
+      ? "Logged on Mac"
+      : b.state.request
+        ? "Pending Mac confirmation"
+        : "Completed locally · no server batch";
 export function Verify() {
-  const [bundle, setBundle] = useState<VerificationBundle>();
-  const [index, setIndex] = useState(0);
-  const [labels, setLabels] = useState(unknownLabels);
-  const [notice, setNotice] = useState("");
-  const [savedReviews, setSavedReviews] = useState<string[]>([]);
-  const [dirty, setDirty] = useState(false);
-  const [draftBackedUp, setDraftBackedUp] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [revealed, setRevealed] = useState<string>();
-  const [inbox, setInbox] = useState<InboxRow[]>(() => {
-    try {
-      const rows = JSON.parse(get(key + "-inbox") ?? "[]");
-      return Array.isArray(rows)
-        ? rows
-            .filter(
-              (r) =>
-                typeof r.id === "string" &&
-                typeof r.title === "string" &&
-                Number.isFinite(Date.parse(r.date)) &&
-                Number.isInteger(r.total) &&
-                r.total > 0 &&
-                r.total <= 100 &&
-                Number.isInteger(r.reviewed) &&
-                r.reviewed >= 0 &&
-                r.reviewed <= r.total,
-            )
-            .slice(0, 64)
-        : [];
-    } catch {
-      return [];
-    }
-  });
-  const [inboxState, setInboxState] = useState("Checking the Mac Host…");
+  const [batches, setBatches] = useState<BatchSummary[]>([]),
+    [bundle, setBundle] = useState<VerificationBundle>(),
+    [index, setIndex] = useState(0),
+    [labels, setLabels] = useState(unknownLabels),
+    [dirty, setDirty] = useState(false),
+    [busy, setBusy] = useState(false),
+    [draftBackedUp, setDraftBackedUp] = useState(false),
+    [revealed, setRevealed] = useState<string>(),
+    [notice, setNotice] = useState(""),
+    [connection, setConnection] = useState<
+      "checking" | "connected" | "offline" | "unpaired"
+    >("checking"),
+    [unavailable, setUnavailable] = useState(0),
+    [recoveryId, setRecoveryId] = useState("");
   const busyRef = useRef(false),
-    bundleRef = useRef<VerificationBundle | undefined>(undefined);
-  const epoch = useRef(0);
-  const syncState = useRef({ cursor: 0, verified: new Set<string>() });
-  const comparisonRef = useRef<HTMLDivElement>(null);
+    bundleRef = useRef<VerificationBundle | undefined>(undefined),
+    comparisonRef = useRef<HTMLDivElement>(null),
+    answered = useRef<string[]>([]),
+    syncState = useRef({ cursor: 0, verified: new Set<string>() }),
+    generation = useRef(0),
+    submissionCursor = useRef(0);
+  async function refresh() {
+    const rows = await listBatches();
+    setBatches(rows);
+    return rows;
+  }
   useEffect(() => {
     if (revealed) {
       comparisonRef.current?.focus({ preventScroll: true });
       comparisonRef.current?.scrollIntoView({ block: "nearest" });
     }
   }, [revealed]);
-  const answered = useRef<string[]>([]);
-  function selectFrame(next: VerificationBundle, i: number) {
+  function selectFrame(b: VerificationBundle, i: number) {
     answered.current = [];
-    const f = next.frames[i],
-      saved = latestAnnotation(next, f.id);
+    const f = b.frames[i],
+      saved = latestAnnotation(b, f.id);
     let value = saved?.labels ?? unknownLabels(),
       recovered = false;
-    const raw = get(draftKey(next, f));
+    const raw = get(draftKey(b, f));
     if (raw)
       try {
         const d = JSON.parse(raw),
@@ -127,7 +133,7 @@ export function Verify() {
         if (
           equal(d.provenance, f.provenance) &&
           (!equal(parsed, value) ||
-            (Array.isArray(d.answeredFields) && d.answeredFields.length > 0))
+            (Array.isArray(d.answeredFields) && d.answeredFields.length))
         ) {
           value = parsed;
           recovered = true;
@@ -141,83 +147,124 @@ export function Verify() {
                 )
                 .slice(0, 40)
             : [];
-        } else put(draftKey(next, f), null);
+        }
       } catch {
-        /* Invalid drafts never replace saved annotations. */
+        /* Keep invalid recovery data; never replace saved labels. */
       }
     setIndex(i);
     setLabels(value);
     setDirty(recovered);
-    setRevealed(undefined);
     setDraftBackedUp(recovered);
-    put(cursorKey(next.id), String(i));
+    setRevealed(undefined);
+    put(cursorKey(b.id), String(i));
     if (recovered)
-      setNotice(
-        "Unsaved answers restored. Check answers or Save & Next to save them.",
-      );
+      setNotice("Unsaved answers restored. Save them to continue.");
   }
-  async function load(value: unknown, resume = true) {
+  async function load(value: unknown, importing = false) {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
-    const generation = ++epoch.current;
+    const token = ++generation.current;
     try {
       const incoming = await verifyMedia(verificationBundleSchema.parse(value));
       const next = await storeVerification(incoming);
+      const rows = await refresh();
+      if (token !== generation.current) return;
+      const row = rows.find((r) => r.id === next.id)!;
       syncState.current.verified.add(next.id);
-      if (generation !== epoch.current) return;
-      const storedCursor =
-        get(cursorKey(next.id)) ?? (resume ? get(key + "-cursor") : null);
-      const position = Number(storedCursor);
-      const i = Math.min(
-        next.frames.length - 1,
-        Math.max(0, Number.isFinite(position) ? Math.trunc(position) : 0),
+      setNotice("");
+      if (row.state.phase === "completed") {
+        setBundle(undefined);
+        bundleRef.current = undefined;
+        put(key + "-active-batch", null);
+        setRecoveryId(next.id);
+        setNotice(
+          "This batch is already reviewed and locked in Completed history.",
+        );
+        return;
+      }
+      const cursor = Number(
+        get(cursorKey(next.id)) ?? get(key + "-cursor") ?? 0,
       );
+      const savedCursor = Math.min(
+        next.frames.length - 1,
+        Math.max(0, Number.isFinite(cursor) ? Math.trunc(cursor) : 0),
+      );
+      const unsaved = firstUnsavedFrame(next);
+      const i = get(draftKey(next, next.frames[savedCursor]))
+        ? savedCursor
+        : unsaved >= 0
+          ? unsaved
+          : savedCursor;
       bundleRef.current = next;
       setBundle(next);
-      setSavedReviews(await listVerifications());
-      setNotice("");
+      put(key + "-active-batch", next.id);
+      setRecoveryId(next.id);
       selectFrame(next, i);
+      if (importing)
+        setNotice("Backup restored. Earlier saved answers are preserved.");
     } catch (e) {
-      if (
-        value &&
-        typeof value === "object" &&
-        "id" in value &&
-        typeof value.id === "string"
-      )
-        syncState.current.verified.delete(value.id);
       setNotice(
         e instanceof Error
           ? e.message
-          : "Could not open this review. Your saved reviews are unchanged.",
+          : "Could not open this batch. Saved answers are unchanged.",
       );
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
   }
+  async function openBatch(id: string) {
+    try {
+      await load(await readVerification(id));
+    } catch {
+      setNotice("This batch could not be opened. Saved answers are unchanged.");
+    }
+  }
   useEffect(() => {
     let active = true;
-    void readVerification()
-      .then((saved) => {
-        if (active && saved) return load(saved);
-      })
-      .then(() => listVerifications())
-      .then((ids) => {
-        if (active) setSavedReviews(ids);
+    void refresh()
+      .then(async (rows) => {
+        if (!active) return;
+        const id = get(key + "-active-batch");
+        if (id && rows.some((r) => r.id === id && r.state.phase === "active"))
+          await load(await readVerification(id));
       })
       .catch(() => {
         if (active)
           setNotice(
-            "Saved reviews could not be opened. Keep your portable backup.",
+            "Saved batches could not be opened. Recovery backups are available below.",
           );
       });
     return () => {
       active = false;
-      epoch.current++;
+      generation.current++;
     };
   }, []);
-
+  async function deliverCompletions(signal: AbortSignal) {
+    const rows = await listBatches(),
+      pending = rows.filter((b) => b.state.request && !b.state.receipt);
+    const start = submissionCursor.current % Math.max(1, pending.length);
+    for (let n = 0; n < Math.min(3, pending.length); n++) {
+      const b = pending[(start + n) % pending.length];
+      submissionCursor.current = start + n + 1;
+      try {
+        const response = await fetch("/api/verify/completions", {
+          method: "POST",
+          headers: {
+            "x-101-client": "protocol-v1",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(b.state.request),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+        });
+        if (!response.ok) continue;
+        await recordCompletionReceipt(b.id, await response.json());
+      } catch {
+        signal.throwIfAborted();
+      }
+    }
+  }
   useEffect(() => {
     let active = true,
       syncing = false;
@@ -233,42 +280,20 @@ export function Verify() {
         if (!response.ok) throw Error("Inbox unavailable");
         const result = reviewInboxSchema.parse(await response.json());
         if (!active) return;
-        setInboxState(
-          result.state === "connected"
-            ? "Connected to the Mac Host. New examples arrive automatically."
-            : result.state === "unpaired"
-              ? "Connect your existing Mac Host from MacBook connection to receive reviews automatically. Downloaded reviews still work."
-              : "Mac Host offline or not connected. Keep the Mac Host running to receive new examples. Downloaded reviews still work.",
-        );
-        const { rows, unavailable } =
-          result.state === "connected"
-            ? await receiveInboxReviews(
-                result.reviews,
-                syncState.current,
-                abort.signal,
-              )
-            : { rows: [], unavailable: 0 };
-        if (!active) return;
-        if (unavailable)
-          setInboxState(
-            "Some review media is unavailable. Other reviews still arrive; missing examples retry automatically while the Mac Host is running.",
+        setConnection(result.state);
+        if (result.state === "connected") {
+          const received = await receiveInboxReviews(
+            result.reviews,
+            syncState.current,
+            abort.signal,
           );
-        if (rows.length)
-          setInbox((previous) => {
-            const merged = [
-              ...new Map([...previous, ...rows].map((r) => [r.id, r])).values(),
-            ].slice(-64);
-            put(key + "-inbox", JSON.stringify(merged));
-            return merged;
-          });
-        setSavedReviews(await listVerifications());
-        if (!bundleRef.current && rows.length && !busyRef.current)
-          await load(await readVerification(rows[0].id));
+          if (!active) return;
+          setUnavailable(received.unavailable);
+          await deliverCompletions(abort.signal);
+        }
+        if (active) await refresh();
       } catch {
-        if (active)
-          setInboxState(
-            "Mac Host unavailable. Your saved reviews and answers remain on this computer.",
-          );
+        if (active) setConnection("offline");
       } finally {
         syncing = false;
       }
@@ -281,13 +306,11 @@ export function Verify() {
       clearInterval(timer);
     };
   }, []);
-
   const frame = bundle?.frames[index],
-    saved = bundle && frame ? latestAnnotation(bundle, frame.id) : undefined;
-  const reviewed = bundle
-    ? new Set(bundle.annotations.map((a) => a.frame)).size
-    : 0;
-  const colors = bundle && confirmedTeamColors(bundle);
+    saved = bundle && frame ? latestAnnotation(bundle, frame.id) : undefined,
+    reviewed = bundle ? savedFrameCount(bundle) : 0,
+    colors = bundle && confirmedTeamColors(bundle),
+    current = batches.find((r) => r.id === bundle?.id);
   function checkpoint(value: VerificationLabels) {
     if (!bundle || !frame) return;
     const changed =
@@ -295,7 +318,7 @@ export function Verify() {
       answered.current.length > 0;
     setDirty(changed);
     setRevealed(undefined);
-    const backedUp = put(
+    const backed = put(
       draftKey(bundle, frame),
       changed
         ? JSON.stringify({
@@ -305,14 +328,14 @@ export function Verify() {
           })
         : null,
     );
-    setDraftBackedUp(backedUp && changed);
-    if (!backedUp)
+    setDraftBackedUp(backed && changed);
+    if (!backed)
       setNotice(
-        "This computer could not back up unsaved edits. Keep this window open and save or export your answers.",
+        "Draft backup failed. Keep this window open and save your answers.",
       );
   }
   function edit(update: Partial<VerificationLabels>, fields?: string[]) {
-    if (busyRef.current) return;
+    if (busyRef.current || current?.state.phase === "completed") return;
     const next = { ...labels, ...update };
     answered.current = [
       ...new Set([
@@ -357,48 +380,89 @@ export function Verify() {
     }
     return id;
   }
-  async function save(action: "compare" | "next") {
-    if (!bundle || !frame || busyRef.current) return;
+  async function save(action: "compare" | "next" | "finish") {
+    if (
+      !bundle ||
+      !frame ||
+      busyRef.current ||
+      current?.state.phase === "completed"
+    )
+      return;
     busyRef.current = true;
     setBusy(true);
     setNotice("Saving answers…");
     try {
-      let next = bundle;
-      if (dirty || !saved) {
-        next = annotate(bundle, frame.id, labels, new Date().toISOString(), {
-          reviewerId: reviewerIdentity(),
-          reviewedMedia: "frame_only",
-          editedFields: changedFields(saved?.labels ?? unknownLabels(), labels),
-          answeredFields: answered.current,
-        });
-        next = await storeVerification(next);
-      }
+      let next =
+        dirty || !saved
+          ? annotate(bundle, frame.id, labels, new Date().toISOString(), {
+              reviewerId: reviewerIdentity(),
+              reviewedMedia: "frame_only",
+              editedFields: changedFields(
+                saved?.labels ?? unknownLabels(),
+                labels,
+              ),
+              answeredFields: answered.current,
+            })
+          : bundle;
+      const finish =
+        action !== "compare" && savedFrameCount(next) === next.frames.length;
+      const state = await readBatchState(next.id);
+      const request =
+        finish && state?.packet
+          ? {
+              schema: 1 as const,
+              completionId: crypto.randomUUID(),
+              reviewId: next.id,
+              packetId: state.packet.packetId,
+              packetSha256: state.packet.sha256,
+              reviewerId: reviewerIdentity(),
+              completedAt: new Date().toISOString(),
+              frameCount: next.frames.length,
+              annotationCount: next.annotations.length,
+              annotationsSha256: await annotationDigest(next),
+            }
+          : undefined;
+      next = await storeVerification(
+        next,
+        true,
+        finish ? { request } : undefined,
+      );
       bundleRef.current = next;
       setBundle(next);
       setDirty(false);
       answered.current = [];
       put(draftKey(next, frame), null);
-      setInbox((rows) => {
-        const updated = rows.map((r) =>
-          r.id === next.id
-            ? {
-                ...r,
-                reviewed: new Set(next.annotations.map((a) => a.frame)).size,
-              }
-            : r,
+      await refresh().catch(() => {});
+      if (finish) {
+        bundleRef.current = undefined;
+        setBundle(undefined);
+        put(key + "-active-batch", null);
+        setNotice(
+          `Batch completed · ${next.frames.length} frames saved and locked. ${request ? "Pending Mac confirmation." : "Saved on this computer."}`,
         );
-        put(key + "-inbox", JSON.stringify(updated));
-        return updated;
-      });
+        void deliverCompletions(new AbortController().signal)
+          .then(() => refresh())
+          .catch(() => {});
+      } else if (action === "compare") {
+        setRevealed(frame.id);
+        setNotice("Answers saved on this computer.");
+      } else {
+        const remaining = firstUnsavedFrame(next, index);
+        if (remaining >= 0) selectFrame(next, remaining);
+        setNotice("Answers saved. Continue with this unreviewed frame.");
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("locked")) {
+        bundleRef.current = undefined;
+        setBundle(undefined);
+        put(key + "-active-batch", null);
+        setDirty(false);
+        await refresh();
+      }
       setNotice(
-        "Answers saved on this computer. Export a backup whenever you like.",
-      );
-      if (action === "compare") setRevealed(frame.id);
-      if (action === "next" && index < next.frames.length - 1)
-        selectFrame(next, index + 1);
-    } catch {
-      setNotice(
-        "Answers were not saved. Your edits are still here. Retry or Export review to keep a backup.",
+        e instanceof Error && e.message.includes("locked")
+          ? e.message
+          : "Answers were not saved. Your edits are still here. Retry Save & next.",
       );
     } finally {
       busyRef.current = false;
@@ -415,30 +479,47 @@ export function Verify() {
     )
       return;
     selectFrame(bundle, i);
+    setNotice("");
   }
-  function exportReview() {
-    if (!bundle || !frame || busyRef.current) return;
-    const value = dirty
-      ? annotate(bundle, frame.id, labels, new Date().toISOString(), {
+  function showQueue() {
+    if (dirty || busyRef.current) return;
+    bundleRef.current = undefined;
+    setBundle(undefined);
+    put(key + "-active-batch", null);
+    setNotice("");
+    void refresh();
+  }
+  async function exportReview() {
+    if (busyRef.current) return;
+    try {
+      const raw = bundle ?? (await readVerification(recoveryId));
+      if (!raw) return;
+      let value = verificationBundleSchema.parse(raw);
+      if (bundle && frame && dirty)
+        value = annotate(bundle, frame.id, labels, new Date().toISOString(), {
           reviewerId: reviewerIdentity(),
           reviewedMedia: "frame_only",
           editedFields: changedFields(saved?.labels ?? unknownLabels(), labels),
           answeredFields: answered.current,
-        })
-      : bundle;
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `101-verify-${value.id}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setNotice(
-      dirty
-        ? "Backup exported, including your unsaved answers. They are still unsaved locally."
-        : "Review exported with your answers, media and full correction history.",
-    );
+        });
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(value, null, 2)], {
+          type: "application/json",
+        }),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `101-verify-${value.id}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(
+        dirty
+          ? "Backup exported, including unsaved answers. They remain unsaved locally."
+          : "Backup exported with original media and every saved label revision.",
+      );
+    } catch {
+      setNotice("Backup could not be exported. Saved data is unchanged.");
+    }
   }
   const countControl = (team: Team, title: string) => (
     <label className={`verify-count verify-count-${team}`}>
@@ -484,168 +565,270 @@ export function Verify() {
     <section className="verify-page" aria-label="Verify perception">
       <div className="verify-heading">
         <div>
+          <span className="verify-eyebrow">PERCEPTION REVIEW</span>
           <h1 id="phase-heading" tabIndex={-1}>
-            Review what Vex sees
+            {bundle ? "Review batch" : "Your review queue"}
           </h1>
           <p>
-            Label the still image. Check answers saves first, then shows the
-            bot's original record.
+            {bundle
+              ? "Label this still. Save your answer, then move to the next unreviewed frame."
+              : "New batches arrive from your Mac. Completed work stays locked in history."}
           </p>
         </div>
-        <button
-          className="secondary"
-          disabled={!bundle || busy}
-          onClick={exportReview}
+        <div
+          className={`verify-connection ${connection === "connected" ? "is-online" : ""}`}
+          role="status"
         >
-          Export review
-        </button>
-      </div>
-      <div className="verify-delivery" role="status">
-        <p>{inboxState}</p>
-        {inbox.find((r) => r.id !== bundle?.id && r.reviewed < r.total) && (
-          <button
-            className="secondary"
-            disabled={dirty || busy}
-            onClick={() => {
-              const next = inbox.find(
-                (r) => r.id !== bundle?.id && r.reviewed < r.total,
-              );
-              if (next) void readVerification(next.id).then((v) => load(v));
-            }}
-          >
-            Open next review
-          </button>
-        )}
-      </div>
-      <details className="verify-inbox">
-        <summary>
-          Review inbox
-          {inbox.some((r) => r.reviewed === 0) ? " · new examples" : ""}
-        </summary>
-        {inbox.map((r) => (
-          <button
-            key={r.id}
-            className="secondary"
-            disabled={dirty || busy}
-            onClick={() => void readVerification(r.id).then((v) => load(v))}
-          >
-            {r.title} · {new Date(r.date).toLocaleDateString()} ·{" "}
-            {r.reviewed === 0
-              ? "New / unreviewed"
-              : `${r.reviewed}/${r.total} saved`}
-          </button>
-        ))}
-        <div className="verify-tools">
-          <label>
-            Saved reviews
-            <select
-              aria-label="Saved reviews"
-              disabled={dirty || busy}
-              value={bundle?.id ?? ""}
-              onChange={(e) => {
-                if (e.target.value)
-                  void readVerification(e.target.value).then((v) =>
-                    load(v, false),
-                  );
-              }}
-            >
-              <option value="">Choose review</option>
-              {savedReviews.map((id) => (
-                <option key={id}>{id}</option>
-              ))}
-            </select>
-          </label>
+          {connection === "connected" ? (
+            <Wifi size={14} />
+          ) : (
+            <WifiOff size={14} />
+          )}
+          <span>
+            {connection === "connected"
+              ? "Mac connected"
+              : connection === "checking"
+                ? "Checking Mac…"
+                : connection === "unpaired"
+                  ? "Mac not connected"
+                  : "Mac offline"}
+          </span>
         </div>
-        <details>
-          <summary>Import a backup</summary>
-          <label>
-            Choose review file
-            <input
-              aria-label="Import review JSON"
-              type="file"
-              accept=".json,application/json"
-              disabled={dirty || busy}
-              onChange={async (e) => {
-                const input = e.currentTarget,
-                  f = input.files?.[0];
-                if (!f) return;
-                if (f.size > 25_000_000) {
-                  setNotice("Review is too large (25 MB limit).");
-                  input.value = "";
-                  return;
-                }
-                try {
-                  await load(JSON.parse(await f.text()), false);
-                } catch {
-                  setNotice(
-                    "Invalid review file. Saved answers are unchanged.",
-                  );
-                } finally {
-                  input.value = "";
-                }
-              }}
-            />
-          </label>
-        </details>
-      </details>
+      </div>
+      {connection !== "connected" && connection !== "checking" && (
+        <p className="verify-offline">
+          {connection === "unpaired"
+            ? "Use MacBook connection to connect your existing Host."
+            : "Keep the Mac awake with its review Host running to receive new batches."}{" "}
+          Downloaded batches and saved answers work offline.
+        </p>
+      )}
+      {unavailable > 0 && (
+        <p className="verify-offline">
+          Some review media is unavailable. Other batches still arrive; missing
+          media retries automatically.
+        </p>
+      )}
       {notice && (
-        <p role="status" className="verify-notice">
+        <p className="verify-notice" role="status">
           {notice}
         </p>
       )}
       {!bundle && (
-        <div className="verify-empty">
-          <h2>Your examples will appear here</h2>
-          <p>
-            Keep the Mac Host running and connected to receive prepared reviews.
-            Once downloaded, you can review them offline.
-          </p>
-        </div>
+        <>
+          <div className="verify-queue-heading">
+            <h2>Ready to review</h2>
+            <span>
+              {batches.filter((b) => b.status !== "completed").length} available
+              {batches.filter((b) => b.status !== "completed").length === 1
+                ? "batch"
+                : "batches"}
+            </span>
+          </div>
+          <div className="verify-queue">
+            {batches
+              .filter((b) => b.status !== "completed")
+              .sort(
+                (a, b) =>
+                  Number(a.status === "new") - Number(b.status === "new"),
+              )
+              .map((b) => (
+                <article
+                  className="verify-batch-card"
+                  key={b.id}
+                  aria-label={`Batch ${b.id}`}
+                >
+                  <div className="verify-batch-icon">
+                    <Inbox size={21} />
+                  </div>
+                  <div className="verify-batch-info">
+                    <span className={`verify-badge is-${b.status}`}>
+                      {b.status === "new"
+                        ? "New"
+                        : b.status === "ready"
+                          ? "Ready to complete"
+                          : "In progress"}
+                    </span>
+                    <h3>{b.title}</h3>
+                    <p className="verify-batch-id">{b.id}</p>
+                    <p>
+                      <strong>{b.saved}</strong> saved ·{" "}
+                      <strong>{b.remaining}</strong> remaining · {b.total}{" "}
+                      frames
+                    </p>
+                    <progress
+                      aria-label={`Batch progress ${b.id}`}
+                      value={b.saved}
+                      max={b.total}
+                    />
+                  </div>
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => void openBatch(b.id)}
+                  >
+                    {b.status === "new" ? "Start batch" : "Continue batch"}
+                    <ChevronRight size={16} />
+                  </button>
+                </article>
+              ))}
+            {!batches.some((b) => b.status !== "completed") && (
+              <div className="verify-empty">
+                <Check size={27} />
+                <h3>
+                  {batches.length
+                    ? "You’re all caught up"
+                    : "Waiting for your first batch"}
+                </h3>
+                <p>
+                  {batches.length
+                    ? "Completed batches are logged below. New stills will appear here automatically."
+                    : "Keep the Mac Host running. New stills will appear here automatically."}
+                </p>
+              </div>
+            )}
+          </div>
+          <div className="verify-history-heading">
+            <h2>Completed history</h2>
+            <span>
+              <Lock size={13} /> Locked answers
+            </span>
+          </div>
+          <div className="verify-history">
+            {batches
+              .filter((b) => b.status === "completed")
+              .map((b) => (
+                <article
+                  key={b.id}
+                  className="verify-history-row"
+                  aria-label={`Completed batch ${b.id}`}
+                >
+                  <div className="verify-history-check">
+                    <Check size={17} />
+                  </div>
+                  <div>
+                    <h3>{b.title}</h3>
+                    <p className="verify-batch-id">{b.id}</p>
+                    <p>
+                      {b.total} of {b.total} frames saved ·{" "}
+                      {b.state.origin === "legacy" ? "Last saved" : "Completed"}{" "}
+                      {new Date(
+                        b.state.request?.completedAt ??
+                          b.lastSavedAt ??
+                          b.state.lockedAt!,
+                      ).toLocaleString()}
+                    </p>
+                    <p className="verify-log-state">
+                      {historyStatus(b)}
+                      {b.state.receipt &&
+                        ` · ${new Date(b.state.receipt.loggedAt).toLocaleString()}`}
+                    </p>
+                    {b.state.origin === "legacy" && (
+                      <p className="verify-history-note">
+                        All frames were saved in an earlier version. No
+                        submission or Mac acknowledgment is assumed.
+                      </p>
+                    )}
+                  </div>
+                  <Lock size={17} aria-label="Completed and locked" />
+                </article>
+              ))}
+            {!batches.some((b) => b.status === "completed") && (
+              <p className="verify-history-note">
+                Finished batches will be recorded here.
+              </p>
+            )}
+          </div>
+        </>
       )}
       {bundle && frame && (
         <>
-          <div className="verify-progress">
+          <div className="verify-batch-bar">
             <button
               className="secondary"
-              disabled={index === 0 || dirty || busy}
-              onClick={() => navigate(index - 1)}
+              disabled={dirty || busy}
+              onClick={showQueue}
             >
-              Previous frame
+              <ChevronLeft size={15} /> All batches
             </button>
             <div>
               <strong>
-                Frame {index + 1} of {bundle.frames.length}
+                {current?.title ?? bundle.batch?.title ?? bundle.id}
               </strong>
-              <span>
-                {reviewed} of {bundle.frames.length} frames saved
-              </span>
-              <progress
-                aria-label="Review progress"
-                value={reviewed}
+              <span className="verify-batch-id">{bundle.id}</span>
+            </div>
+            <span className="verify-badge is-in_progress">
+              {reviewed} saved · {bundle.frames.length - reviewed} remaining
+            </span>
+          </div>
+          <div className="verify-progress">
+            <button
+              className="verify-arrow secondary"
+              aria-label="Previous frame"
+              disabled={index === 0 || dirty || busy}
+              onClick={() => navigate(index - 1)}
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <div>
+              <div className="verify-position">
+                <strong>
+                  Frame {index + 1} of {bundle.frames.length}
+                </strong>
+                <span className={saved ? "is-saved" : "is-new"}>
+                  {saved ? (
+                    <>
+                      <Check size={13} /> Already saved
+                    </>
+                  ) : (
+                    "Not reviewed"
+                  )}
+                </span>
+              </div>
+              <input
+                aria-label="Frame navigation"
+                aria-valuetext={`Frame ${index + 1} of ${bundle.frames.length}, ${saved ? "saved" : "not reviewed"}`}
+                type="range"
+                min={1}
                 max={bundle.frames.length}
+                value={index + 1}
+                disabled={dirty || busy}
+                onChange={(e) => navigate(Number(e.target.value) - 1)}
               />
+              <div
+                className="verify-frame-dots"
+                aria-label="Frame saved status"
+              >
+                {bundle.frames.map((f, i) => (
+                  <button
+                    key={f.id}
+                    className={`${latestAnnotation(bundle, f.id) ? "is-saved" : ""} ${i === index ? "is-current" : ""}`}
+                    aria-label={`Frame ${i + 1}, ${latestAnnotation(bundle, f.id) ? "saved" : "not reviewed"}`}
+                    aria-current={i === index ? "step" : undefined}
+                    disabled={dirty || busy}
+                    onClick={() => navigate(i)}
+                  >
+                    {i + 1}
+                  </button>
+                ))}
+              </div>
             </div>
             <button
-              className="secondary"
+              className="verify-arrow secondary"
+              aria-label="Next frame"
               disabled={index === bundle.frames.length - 1 || dirty || busy}
               onClick={() => navigate(index + 1)}
             >
-              Skip to next frame
+              <ChevronRight size={18} />
             </button>
           </div>
-          {reviewed === bundle.frames.length && !dirty && (
-            <div className="verify-complete" role="status">
-              Review complete · all {reviewed} frames saved. Export review to
-              share your answers.
-            </div>
-          )}
           <div className="verify-layout">
             <div className="verify-evidence">
               <div className="verify-image-heading">
                 <strong>Label THIS image</strong>
                 <span>
-                  Game time {frame.provenance.gameTime.toFixed(2)}s · frame{" "}
-                  {frame.provenance.frameId}
+                  Game time {frame.provenance.gameTime.toFixed(2)}s · source
+                  frame {frame.provenance.frameId}
                 </span>
               </div>
               <img
@@ -664,7 +847,7 @@ export function Verify() {
                 role="status"
               >
                 {busy
-                  ? "Saving / opening…"
+                  ? "Saving…"
                   : dirty
                     ? `Unsaved answers${draftBackedUp ? " · draft backed up" : ""}`
                     : saved
@@ -772,53 +955,41 @@ export function Verify() {
                 </details>
               </fieldset>
               <div className="verify-actions">
-                {revealed === frame.id && !dirty ? (
-                  <button
-                    className="primary"
-                    disabled={busy}
-                    onClick={() =>
-                      index < bundle.frames.length - 1
-                        ? navigate(index + 1)
-                        : exportReview()
-                    }
-                  >
-                    {index < bundle.frames.length - 1
-                      ? "Next frame"
-                      : "Export review"}
-                  </button>
-                ) : (
-                  <button
-                    className="primary"
-                    disabled={busy}
-                    title="Save & compare: save your answers before revealing the original detection"
-                    onClick={() => void save("compare")}
-                  >
-                    Check answers
-                  </button>
-                )}
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void save(
+                      reviewed === bundle.frames.length && !dirty
+                        ? "finish"
+                        : "next",
+                    )
+                  }
+                >
+                  {reviewed === bundle.frames.length && !dirty
+                    ? "Complete & lock batch"
+                    : reviewed + (saved ? 0 : 1) === bundle.frames.length
+                      ? "Save & complete batch"
+                      : "Save & next"}
+                  <ChevronRight size={15} />
+                </button>
                 <button
                   className="secondary"
-                  disabled={
-                    busy ||
-                    (index === bundle.frames.length - 1 &&
-                      !dirty &&
-                      Boolean(saved))
-                  }
-                  onClick={() => void save("next")}
+                  disabled={busy}
+                  title="Save this answer before seeing the original bot record"
+                  onClick={() => void save("compare")}
                 >
-                  {index < bundle.frames.length - 1
-                    ? "Save & Next"
-                    : "Save & finish"}
+                  Save & compare
                 </button>
                 {dirty && (
                   <button
-                    className="secondary"
+                    className="verify-discard"
                     disabled={busy}
                     onClick={() => {
                       put(draftKey(bundle, frame), null);
                       selectFrame(bundle, index);
                       setNotice(
-                        "Unsaved edits discarded. Your saved answers are unchanged.",
+                        "Unsaved edits discarded. Saved answers are unchanged.",
                       );
                     }}
                   >
@@ -828,8 +999,11 @@ export function Verify() {
               </div>
               <p className="verify-save-help">
                 {dirty
-                  ? "Save before switching frames or reviews. Check answers saves here; Save & Next saves and moves on."
-                  : "Saved locally through updates. Export review for a backup."}
+                  ? "Save before changing frames or returning to the queue."
+                  : reviewed === bundle.frames.length ||
+                      reviewed + (saved ? 0 : 1) === bundle.frames.length
+                    ? "Completing this batch locks every saved answer."
+                    : "Saved answers can be adjusted until you complete this batch."}
               </p>
               {revealed === frame.id && !dirty && saved && (
                 <div
@@ -941,11 +1115,74 @@ export function Verify() {
                     )}
                   </details>
                 </div>
-              )}
+              )}{" "}
             </div>
           </div>
         </>
       )}
+      <details className="verify-recovery">
+        <summary>Recovery & backups</summary>
+        <p>
+          Use only to recover or keep a portable copy. Completed batches remain
+          locked; backup import cannot change their answers. Answers and source
+          media stay on this computer. The Mac receives a completion log with
+          hashes, not your answers.
+        </p>
+        <div className="verify-tools">
+          <label>
+            Backup batch
+            <select
+              aria-label="Backup batch"
+              value={bundle?.id ?? recoveryId}
+              disabled={busy || dirty || Boolean(bundle)}
+              onChange={(e) => setRecoveryId(e.target.value)}
+            >
+              <option value="">Choose batch</option>
+              {batches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.title} ·{" "}
+                  {b.status === "completed" ? "Completed" : "Unfinished"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="secondary"
+            disabled={busy || (!bundle && !recoveryId)}
+            onClick={() => void exportReview()}
+          >
+            Export backup
+          </button>
+          <label>
+            Restore a backup
+            <input
+              aria-label="Import review JSON"
+              type="file"
+              accept=".json,application/json"
+              disabled={busy || dirty}
+              onChange={async (e) => {
+                const input = e.currentTarget,
+                  f = input.files?.[0];
+                if (!f) return;
+                if (f.size > 25000000) {
+                  setNotice("Review is too large (25 MB limit).");
+                  input.value = "";
+                  return;
+                }
+                try {
+                  await load(JSON.parse(await f.text()), true);
+                } catch {
+                  setNotice(
+                    "Invalid review file. Saved answers are unchanged.",
+                  );
+                } finally {
+                  input.value = "";
+                }
+              }}
+            />
+          </label>
+        </div>
+      </details>
     </section>
   );
 }

@@ -1,4 +1,8 @@
-import { readVerification, receiveVerification } from "./verification-store";
+import {
+  readVerification,
+  receiveVerification,
+  readBatchState,
+} from "./verification-store";
 import { verificationBundleSchema, verifyMedia } from "./verification";
 import { readReviewResponse, type ReviewPacketSummary } from "./review-inbox";
 
@@ -37,6 +41,18 @@ export async function receiveInboxReviews(
         saved = undefined;
         state.verified.delete(item.reviewId);
       }
+
+      if (saved) {
+        const lifecycle = await readBatchState(item.reviewId);
+        if (
+          lifecycle?.packet &&
+          (lifecycle.packet.packetId !== item.packetId ||
+            lifecycle.packet.sha256 !== item.sha256)
+        )
+          throw Error("Delivered batch source changed");
+        // Bind legacy/imported evidence only after validating the original server packet.
+        if (!lifecycle?.packet) saved = undefined;
+      }
       if (!saved) {
         if (attempts >= 3) continue;
         attempts++;
@@ -58,7 +74,10 @@ export async function receiveInboxReviews(
         )
           throw new Error("Invalid inbox review");
         signal.throwIfAborted();
-        saved = await receiveVerification(next);
+        saved = await receiveVerification(next, {
+          packetId: item.packetId,
+          sha256: item.sha256,
+        });
         state.verified.add(item.reviewId);
       }
       rows.push({

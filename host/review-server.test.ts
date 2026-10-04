@@ -123,6 +123,65 @@ it("review-only host reuses trust, delivers through a Player gateway and refuses
     ).text();
     expect(JSON.parse(text)).toEqual(fixture);
     expect(text).not.toContain(config.playerToken);
+    const completion = {
+      schema: 1,
+      completionId: randomUUID(),
+      reviewId: fixture.id,
+      packetId: item.packetId,
+      packetSha256: item.sha256,
+      reviewerId: randomUUID(),
+      completedAt: "2026-10-04T22:00:00.000Z",
+      frameCount: fixture.frames.length,
+      annotationCount: fixture.frames.length,
+      annotationsSha256: "a".repeat(64),
+    };
+    const logged = await fetch(url + "/api/verify/completions", {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify(completion),
+    });
+    expect(logged.status).toBe(200);
+    const receipt = await logged.json();
+    expect(receipt).toMatchObject({
+      completionId: completion.completionId,
+      reviewId: fixture.id,
+      annotationsSha256: completion.annotationsSha256,
+    });
+    expect(
+      await remoteCall(pair, "/v1/verify/completions", "POST", completion),
+    ).toEqual(receipt);
+    await expect(
+      remoteCall(pair, "/v1/verify/completions", "POST", {
+        ...completion,
+        annotationsSha256: "b".repeat(64),
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      remoteCall(pair, "/v1/verify/completions", "POST", {
+        ...completion,
+        packetSha256: "b".repeat(64),
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(
+      (
+        await fetch(url + "/api/verify/completions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(completion),
+        })
+      ).status,
+    ).toBe(403);
+    const files = readdirSync(join(root, "bot/verification/completions"));
+    expect(files).toHaveLength(1);
+    const log = JSON.parse(
+      readFileSync(
+        join(root, "bot/verification/completions", files[0]),
+        "utf8",
+      ),
+    );
+    expect(log.request).toEqual(completion);
+    expect(log.request).not.toHaveProperty("annotations");
+
     expect(await inbox.enqueue(fixture)).toEqual(item);
     for (const [name, bytes] of before)
       expect(readFileSync(join(dir, name))).toEqual(bytes);

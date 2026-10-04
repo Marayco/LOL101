@@ -1,3 +1,4 @@
+import { ReviewCompletionLog } from "./review-completions";
 import http from "node:http";
 import type { PlayerLeague } from "./player-league";
 import { readFileSync, existsSync } from "node:fs";
@@ -43,6 +44,10 @@ export async function createPlayerServer(
   const assetsRoot = resolve(options.assetsDir ?? "dist");
   const reviews = new ReviewInbox(
     join(options.dataDir ?? localRoot, "bot", "verification", "inbox"),
+  );
+  const completions = new ReviewCompletionLog(
+    join(reviews.root, "..", "completions"),
+    reviews,
   );
   const devPort = z.coerce
     .number()
@@ -692,6 +697,29 @@ export async function createPlayerServer(
               void rediscover();
               json(res, { state: "offline", reviews: [] });
             }
+            return;
+          }
+          if (req.method === "POST" && path === "/api/verify/completions") {
+            const value = await body(req);
+            if (role === "Bot Host") {
+              json(res, await completions.record(value));
+              return;
+            }
+            if (!pairing)
+              throw new ProtocolError(
+                "NOT_PAIRED",
+                "Connect the Mac Host to confirm completed batches.",
+                409,
+              );
+            json(
+              res,
+              await remoteCall(
+                pairing,
+                "/v1/verify/completions",
+                "POST",
+                value,
+              ),
+            );
             return;
           }
           const reviewRoute = path.match(
