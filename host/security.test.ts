@@ -1175,3 +1175,157 @@ it("Windows teaching does not require an online Mac, while a known active practi
     await new Promise<void>(r => gateway.server.close(() => r()));
   }
 });
+
+it("delivers bounded private review packets through pinned TLS and Windows gateway without new credentials", async () => {
+  const { ReviewInbox } = await import("./review-inbox");
+  const { verificationBundleSchema } = await import("../shared/verification");
+  const { createPlayerServer } = await import("./player-server");
+  const fixture = JSON.parse(
+    readFileSync("tests/fixtures/verification.json", "utf8"),
+  );
+  fixture.id = "private-review-test";
+  fixture.frames[0].predictions = { padding: "x".repeat(300000) };
+  const inbox = new ReviewInbox(join(root, "bot/verification/inbox"));
+  const item = await inbox.enqueue(verificationBundleSchema.parse(fixture));
+  expect(
+    (await inbox.enqueue(verificationBundleSchema.parse(fixture))).packetId,
+  ).toBe(item.packetId);
+  await expect(
+    remoteCall({ ...pair, token: "0".repeat(64) }, "/v1/verify/inbox"),
+  ).rejects.toMatchObject({ status: 401 });
+  await expect(
+    remoteCall(pair, `/v1/verify/reviews/${item.packetId}`),
+  ).rejects.toThrow("too large");
+  const rows = await remoteCall<any>(pair, "/v1/verify/inbox");
+  expect(rows.reviews[0].reviewId).toBe(fixture.id);
+  const playerDir = join(root, "review-player");
+  mkdirSync(join(playerDir, "player"), { recursive: true });
+  writeFileSync(join(playerDir, "player/pairing.json"), JSON.stringify(pair));
+  const gateway = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: playerDir,
+  });
+  const url = `http://127.0.0.1:${(gateway.server.address() as any).port}`;
+  try {
+    const bad = await fetch(url + "/api/verify/inbox");
+    expect(bad.status).toBe(403);
+    const response = await fetch(url + `/api/verify/reviews/${item.packetId}`, {
+      headers: { "X-101-Client": "protocol-v1" },
+    });
+    expect(response.ok).toBe(true);
+    const raw = await response.text();
+    const { createHash } = await import("node:crypto");
+    expect(createHash("sha256").update(raw).digest("hex")).toBe(item.sha256);
+    expect(JSON.parse(raw).frames).toEqual(fixture.frames);
+    expect(raw).not.toContain(pair.token);
+    await expect(
+      remoteCall(pair, "/v1/status", "GET", undefined, {
+        maxBytes: 25_000_000,
+      }),
+    ).rejects.toThrow("restricted");
+    await expect(
+      remoteCall(pair, `/v1/verify/reviews/${item.packetId}`, "POST"),
+    ).rejects.toMatchObject({ status: 404 });
+    const { unlinkSync } = await import("node:fs");
+    unlinkSync(join(inbox.root, `${item.packetId}.json`));
+    const missing = await fetch(url + `/api/verify/reviews/${item.packetId}`, {
+      headers: { "X-101-Client": "protocol-v1" },
+    });
+    expect(missing.status).toBe(404);
+    expect((await inbox.enqueue(verificationBundleSchema.parse(fixture))).packetId).toBe(item.packetId);
+    expect((await inbox.packet(item.packetId)).id).toBe(fixture.id);
+    const changed = structuredClone(fixture);
+    changed.frames[0].predictions = { changed: true };
+    await expect(
+      inbox.enqueue(verificationBundleSchema.parse(changed)),
+    ).rejects.toThrow("different content");
+  } finally {
+    await new Promise<void>((resolve) => gateway.server.close(() => resolve()));
+  }
+}, 20000);
+
+it("delivers Python-finalized packet bytes and provenance through both private gateways", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { createHash } = await import("node:crypto");
+  const { ReviewInbox } = await import("./review-inbox");
+  const { createPlayerServer } = await import("./player-server");
+  const { recordedPrediction } = await import("../shared/verification");
+  const base = join(root, "producer-runs"), source = join(base, "20261005T160230.120271Z");
+  mkdirSync(source, { recursive: true });
+  const fixture = JSON.parse(readFileSync("tests/fixtures/verification.json", "utf8"));
+  const frame = fixture.frames[0];
+  const extension = frame.image.startsWith("data:image/png") ? "png" : "jpg";
+  writeFileSync(join(source, `vision-failure-00.${extension}`), Buffer.from(frame.image.split(",")[1], "base64"));
+  writeFileSync(join(source, "vision-failure-00.json"), JSON.stringify({
+    captureTiming: { frameId: frame.provenance.frameId, at: frame.provenance.captureMonotonic },
+    gameTime: frame.provenance.gameTime, vision: { ready: false, reason: "original fixture", minionCounts: { ally: 2, enemy: 0 } },
+  }));
+  writeFileSync(join(source, "source-provenance.json"), JSON.stringify({ commit: "a".repeat(40) }));
+  writeFileSync(join(source, "summary.json"), "{}");
+  writeFileSync(join(source, "shadow-config.json"), '{"enabled":false}');
+  const inbox = new ReviewInbox(join(root, "bot/verification/inbox"));
+  const run = () => JSON.parse(execFileSync("python3", ["-c",
+    "import sys,json;sys.path.insert(0,'host/bot');from review_packets import queue_run_review;print(json.dumps(queue_run_review(sys.argv[1],base=sys.argv[2],destination=sys.argv[3])))",
+    source, base, inbox.root], { encoding: "utf8" }));
+  expect(run()).toMatchObject({ status: "queued", frames: 1 });
+  const item = (await inbox.list()).find(r => r.reviewId === "run-20261005T160230.120271Z")!;
+  expect(run()).toMatchObject({ status: "queued", frames: 1 });
+  const dataDir = join(root, "producer-player");
+  mkdirSync(join(dataDir, "player"), { recursive: true });
+  writeFileSync(join(dataDir, "player/pairing.json"), JSON.stringify(pair));
+  const player = await createPlayerServer("Player", 0, false, undefined, { dataDir });
+  const operator = await createPlayerServer("Bot Host", 0, false, pair.url, { dataDir: root });
+  try {
+    for (const gateway of [player, operator]) {
+      const url = `http://127.0.0.1:${(gateway.server.address() as any).port}`;
+      const headers = { "x-101-client": "protocol-v1" };
+      expect((await fetch(url + "/api/verify/inbox", { headers: { ...headers, Origin: "https://foreign.example" } })).status).toBe(403);
+      const index = await (await fetch(url + "/api/verify/inbox", { headers })).json();
+      expect(index.reviews.some((r: any) => r.packetId === item.packetId)).toBe(true);
+      const response = await fetch(url + `/api/verify/reviews/${item.packetId}`, { headers });
+      expect(response.status).toBe(200);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      expect(bytes.length).toBe(item.bytes);
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(item.sha256);
+      const packet = JSON.parse(bytes.toString());
+      expect(packet.annotations).toEqual([]);
+      expect(recordedPrediction(packet.frames[0])?.minions).toEqual({ ally: 2, enemy: 0 });
+      expect(packet.frames[0].provenance.frameId).toBe(frame.provenance.frameId);
+    }
+  } finally {
+    await Promise.all([player, operator].map(g => new Promise<void>(r => g.server.close(() => r()))));
+  }
+}, 20000);
+
+it("bounds interrupted, slow, malformed and oversized private packet responses without weakening auth", async () => {
+  const https = await import("node:https");
+  const { setupHost } = await import("./config");
+  const config = setupHost();
+  let behavior = "interrupted";
+  const fixture = https.createServer({ cert: readFileSync(config.certFile), key: readFileSync(config.keyFile) }, (req, res) => {
+    if (req.headers.authorization !== `Bearer ${pair.token}`) { res.writeHead(401); res.end('{"error":"denied"}'); return; }
+    if (behavior === "malformed") { res.end("{"); return; }
+    if (behavior === "oversized") { res.end(JSON.stringify({ value: "x".repeat(500) })); return; }
+    res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "9999" });
+    res.write('{"frames":[');
+    if (behavior === "interrupted") { setTimeout(() => res.destroy(), 10); return; }
+    const interval = setInterval(() => res.write(" "), 10);
+    res.on("close", () => clearInterval(interval));
+  });
+  await new Promise<void>(r => fixture.listen(0, "127.0.0.1", r));
+  const target = { ...pair, url: `https://127.0.0.1:${(fixture.address() as any).port}` };
+  const path = `/v1/verify/reviews/${"d".repeat(64)}`;
+  try {
+    await expect(remoteCall(target, path)).rejects.toThrow(/interrupted|aborted/);
+    behavior = "slow";
+    await expect(remoteCall(target, path, "GET", undefined, { timeoutMs: 80 })).rejects.toThrow("timed out");
+    behavior = "malformed";
+    await expect(remoteCall(target, path)).rejects.toThrow("Invalid host response");
+    behavior = "oversized";
+    await expect(remoteCall(target, path, "GET", undefined, { maxBytes: 100 })).rejects.toThrow("too large");
+    await expect(remoteCall({ ...target, token: "0".repeat(64) }, path)).rejects.toMatchObject({ status: 401 });
+    await expect(remoteCall({ ...target, fingerprint: "0".repeat(64) }, path)).rejects.toThrow("certificate changed");
+    await expect(remoteCall(target, path, "GET", undefined, { maxBytes: NaN })).rejects.toThrow("bounds");
+  } finally {
+    await new Promise<void>(r => fixture.close(() => r()));
+  }
+});

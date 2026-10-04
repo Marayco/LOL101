@@ -15,12 +15,16 @@ export async function body(req: IncomingMessage) {
   }
 }
 export function json(res: ServerResponse, value: unknown, code = 200) {
+  jsonText(res, JSON.stringify(value), code);
+}
+/** Only pass verified JSON here; preserves packet bytes/checksum through both gateways. */
+export function jsonText(res: ServerResponse, text: string, code = 200) {
   res.writeHead(code, {
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
   });
-  res.end(JSON.stringify(value));
+  res.end(text);
 }
 export function failure(res: ServerResponse, error: unknown) {
   if (error instanceof ProtocolError)

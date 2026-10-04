@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { setupHost, localRoot } from "./config";
 import { safeEqual, localAddress } from "./security";
-import { json, body, failure } from "./http";
+import { json, jsonText, body, failure } from "./http";
 import {
   commandSchema,
   laneCommandSchema,
@@ -21,6 +21,7 @@ import type { LeagueAdapter } from "./adapters/types";
 import { writePrivate } from "./config";
 import { startDiscoveryResponder } from "./discovery";
 import { X509Certificate } from "node:crypto";
+import { ReviewInbox } from "./review-inbox";
 export async function createHost(
   mode: "demo" | "live",
   listen = "127.0.0.1",
@@ -31,6 +32,9 @@ export async function createHost(
   const releaseLock = acquireHostLock(mode);
   try {
     const config = setupHost();
+    const reviews = new ReviewInbox(
+      join(localRoot, "bot", "verification", "inbox"),
+    );
     const stateFile = join(localRoot, "host", `${mode}-journal.json`);
     const journal = existsSync(stateFile)
       ? (JSON.parse(readFileSync(stateFile, "utf8")) as Journal)
@@ -69,6 +73,17 @@ export async function createHost(
               "Only the local Bot Host can use this control.",
               403,
             );
+          if (req.method === "GET" && path === "/v1/verify/inbox") {
+            json(res, { state: "connected", reviews: await reviews.list() });
+            return;
+          }
+          const reviewRoute = path.match(
+            /^\/v1\/verify\/reviews\/([a-f0-9]{64})$/,
+          );
+          if (req.method === "GET" && reviewRoute) {
+            jsonText(res, await reviews.packetText(reviewRoute[1]));
+            return;
+          }
           if (req.method === "GET" && path === "/v1/status") {
             json(res, engine.status(!operator));
             return;

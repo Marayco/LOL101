@@ -1,6 +1,172 @@
 .verify-page {
   max-width: 1500px;
 }
+.verify-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+.verify-heading h1 {
+  font-size: 25px;
+  margin: 0;
+}
+.verify-inbox,
+.verify-empty {
+  border: 1px solid #3c4759;
+  border-radius: 10px;
+  padding: 14px;
+  margin-top: 14px;
+}
+.verify-page summary {
+  cursor: pointer;
+  font-size: 13px;
+  padding: 9px 0;
+}
+.verify-inbox > button {
+  margin: 6px;
+}
+.verify-inbox .verify-tools label {
+  display: grid;
+  gap: 8px;
+}
+.verify-inbox select {
+  min-width: 240px;
+  padding: 8px;
+  border: 1px solid #3c4759;
+  border-radius: 6px;
+  color: inherit;
+  background: var(--surface, #151b24);
+}
+.verify-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 20px 0;
+}
+.verify-progress > div {
+  flex: 1;
+  max-width: 390px;
+  text-align: center;
+}
+.verify-progress span {
+  display: block;
+  color: var(--text-muted);
+  margin: 5px 0;
+  font-size: 13px;
+}
+.verify-progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: #77b7c6;
+}
+.verify-complete,
+.verify-save-state {
+  border-radius: 8px;
+  padding: 12px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.verify-save-state.is-dirty {
+  background: #503b20;
+  color: #ffe2ab;
+}
+.verify-save-state.is-saved,
+.verify-complete {
+  background: #17392d;
+  color: #b6edd2;
+}
+.verify-save-state.is-new {
+  background: #253041;
+  color: #d5e2f4;
+}
+.verify-image-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  font-size: 13px;
+}
+.verify-image-heading span {
+  color: var(--text-muted);
+}
+.verify-evidence img {
+  max-height: 67vh;
+  object-fit: contain;
+}
+.verify-form {
+  border: 0 !important;
+  padding: 0;
+  margin: 0 !important;
+  min-width: 0;
+}
+.verify-form > legend {
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 0;
+}
+.verify-counts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.verify-count select {
+  font-size: 17px;
+  min-height: 44px;
+}
+.has-confirmed-colors .verify-count-ally {
+  border-top: 2px solid #6b9bdd;
+  padding-top: 9px;
+}
+.has-confirmed-colors .verify-count-enemy {
+  border-top: 2px solid #c97575;
+  padding-top: 9px;
+}
+.verify-labels .verify-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.verify-labels .verify-checkbox input {
+  width: auto;
+  margin: 0;
+}
+.verify-actions {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  padding: 10px;
+  background: var(--surface, #151b24);
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.verify-save-help {
+  font-size: 12px;
+}
+.verify-comparison {
+  border-top: 1px solid #3c4759;
+  margin-top: 20px;
+  padding-top: 10px;
+  overflow-x: auto;
+}
+.verify-comparison table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.verify-comparison th,
+.verify-comparison td {
+  text-align: left;
+  padding: 10px 7px;
+  border-bottom: 1px solid #3c4759;
+}
+.verify-comparison thead {
+  color: var(--text-muted);
+}
 .verify-tools {
   display: flex;
   flex-wrap: wrap;

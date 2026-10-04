@@ -96,6 +96,10 @@ const revisionSchema = z.object({
   revision: z.number().int().positive(),
   savedAt: z.string().datetime(),
   labels: verificationLabelsSchema,
+  reviewerId: z.string().uuid().optional(),
+  reviewedMedia: z.enum(["frame_only", "frame_and_clip"]).optional(),
+  editedFields: z.array(z.string().max(80)).max(40).optional(),
+  answeredFields: z.array(z.string().max(80)).max(40).optional(),
 });
 export const verificationBundleSchema = z
   .object({
@@ -105,9 +109,16 @@ export const verificationBundleSchema = z
     sourceCommit: z.string().regex(/^[a-f0-9]{40}$/),
     frames: z.array(frameSchema).min(1).max(100),
     annotations: z.array(revisionSchema).max(10000).default([]),
+    batch: z
+      .object({
+        id: z.string().min(1).max(100),
+        title: z.string().min(1).max(120),
+        createdAt: z.string().datetime(),
+      })
+      .optional(),
   })
   .superRefine((v, ctx) => {
-    if (JSON.stringify(v).length > 25_000_000)
+    if (new TextEncoder().encode(JSON.stringify(v)).byteLength > 25_000_000)
       ctx.addIssue({
         code: "custom",
         message: "Review exceeds the 25 MB limit",
@@ -133,6 +144,11 @@ export const verificationBundleSchema = z
           code: "custom",
           message: "Annotation provenance does not match its frame",
         });
+      if (a.reviewedMedia === "frame_and_clip" && !f?.clip)
+        ctx.addIssue({
+          code: "custom",
+          message: "Clip review scope requires a clip",
+        });
       if (
         !f?.clip &&
         Object.values(a.labels.abilities).some(
@@ -146,6 +162,88 @@ export const verificationBundleSchema = z
     }
   });
 export type VerificationBundle = z.infer<typeof verificationBundleSchema>;
+/** A carried legacy/default value is not a newly reviewed temporal answer. */
+export function hasReviewedAbilityAnswer(
+  revision: z.infer<typeof revisionSchema>,
+  ability: "Q" | "W" | "E" | "R",
+) {
+  return (
+    revision.reviewedMedia === "frame_and_clip" &&
+    revision.answeredFields?.includes(`abilities.${ability}`) === true &&
+    ["observed", "not_observed"].includes(revision.labels.abilities[ability])
+  );
+}
+/** Only explicit clip answers populate temporal controls; legacy still answers stay raw. */
+export function reviewedAbilityValue(
+  bundle: VerificationBundle,
+  frameId: string,
+  ability: "Q" | "W" | "E" | "R",
+): VerificationLabels["abilities"][typeof ability] {
+  const history = bundle.annotations
+    .filter((a) => a.frame === frameId)
+    .sort((a, b) => b.revision - a.revision);
+  const answer = history.find((a) =>
+    a.answeredFields?.includes(`abilities.${ability}`),
+  );
+  return answer?.reviewedMedia === "frame_and_clip" &&
+    answer.labels.abilities[ability] === history[0]?.labels.abilities[ability]
+    ? answer.labels.abilities[ability]
+    : "unknown";
+}
+/** Presentation only: this recording's team colors were explicitly confirmed by its reviewer. */
+export function confirmedTeamColors(bundle: VerificationBundle) {
+  return bundle.sourceCommit === "f2b0a035c28bbacef308387b9d84acc62d198c68" &&
+    bundle.frames.every(
+      (f) => f.provenance.session === "20261004T160230.120271Z",
+    )
+    ? ({ ally: "blue", enemy: "red" } as const)
+    : undefined;
+}
+
+const recordedPredictionSchema = z.object({
+  kind: z.literal("original_recorded_prediction"),
+  session: z.string(),
+  frameId: z.number().int().nonnegative(),
+  captureMonotonic: z.number().nonnegative(),
+  imageSha256: sha,
+  sourceFile: z.string().min(1).max(200),
+  sourceSha256: sha,
+  ready: z.boolean().optional(),
+  reason: z.string().max(500).optional(),
+  minions: z
+    .object({
+      ally: z.number().int().min(0).max(1000).optional(),
+      enemy: z.number().int().min(0).max(1000).optional(),
+      unassigned: z.number().int().min(0).max(1000).optional(),
+    })
+    .optional(),
+  garen: z.enum(["visible", "absent", "unknown", "ambiguous"]).optional(),
+  abilities: z
+    .object({
+      Q: ability.optional(),
+      W: ability.optional(),
+      E: ability.optional(),
+      R: ability.optional(),
+    })
+    .optional(),
+});
+/** Never use a nearby frame, replay or unbound count as the original detection. */
+export function recordedPrediction(
+  frame: VerificationBundle["frames"][number],
+) {
+  const result = recordedPredictionSchema.safeParse(
+    frame.predictions?.original,
+  );
+  if (!result.success) return undefined;
+  const p = result.data,
+    source = frame.provenance;
+  return p.session === source.session &&
+    p.frameId === source.frameId &&
+    p.captureMonotonic === source.captureMonotonic &&
+    p.imageSha256 === source.imageSha256
+    ? p
+    : undefined;
+}
 export function unknownLabels(): VerificationLabels {
   const c = () => ({
     certainty: "unknown" as const,
@@ -169,6 +267,10 @@ export function annotate(
   frameId: string,
   labels: VerificationLabels,
   savedAt = new Date().toISOString(),
+  metadata: Pick<
+    z.infer<typeof revisionSchema>,
+    "reviewerId" | "reviewedMedia" | "editedFields" | "answeredFields"
+  > = {},
 ) {
   const frame = bundle.frames.find((f) => f.id === frameId);
   if (!frame) throw new Error("Frame missing");
@@ -182,6 +284,7 @@ export function annotate(
         revision: (latestAnnotation(bundle, frameId)?.revision ?? 0) + 1,
         savedAt,
         labels,
+        ...metadata,
       },
     ],
   });
@@ -341,23 +444,64 @@ export function mergeReview(
     );
   const annotations = [...saved.annotations];
   for (const a of incoming.annotations) {
-    if (
-      annotations.some(
-        (old) =>
-          old.frame === a.frame &&
-          old.savedAt === a.savedAt &&
-          JSON.stringify(old.labels) === JSON.stringify(a.labels),
-      )
-    )
+    const old = annotations.find(
+      (old) => old.frame === a.frame && old.revision === a.revision,
+    );
+    if (old) {
+      if (JSON.stringify(old) !== JSON.stringify(a))
+        throw new Error(
+          "Different saved answers share this revision. Nothing was replaced. Keep both exports before resolving the conflict.",
+        );
       continue;
-    const revision =
-      Math.max(
-        0,
-        ...annotations
-          .filter((old) => old.frame === a.frame)
-          .map((old) => old.revision),
-      ) + 1;
-    annotations.push({ ...a, revision });
+    }
+    // Revision numbers, timestamps and scope are historical evidence, not merge counters.
+    annotations.push(a);
   }
   return verificationBundleSchema.parse({ ...incoming, annotations });
+}
+
+/** Repair only media bytes with the same identity. Never reconstruct or drop human history. */
+export function restoreReviewMedia(
+  saved: unknown,
+  original: VerificationBundle,
+) {
+  const value = saved as VerificationBundle;
+  if (
+    !value ||
+    !Array.isArray(value.frames) ||
+    !Array.isArray(value.annotations)
+  )
+    throw new Error("Saved review metadata needs its portable backup.");
+  const restored = verificationBundleSchema.parse({
+    ...value,
+    frames: value.frames.map((frame) => {
+      const source = original.frames.find((f) => f.id === frame.id);
+      if (
+        !source ||
+        JSON.stringify(frame.provenance) !== JSON.stringify(source.provenance)
+      )
+        throw new Error(
+          "Review media source changed; saved answers were kept.",
+        );
+      if (
+        Boolean(frame.clip) !== Boolean(source.clip) ||
+        (frame.clip &&
+          source.clip &&
+          (frame.clip.sha256 !== source.clip.sha256 ||
+            JSON.stringify(frame.clip.samples) !==
+              JSON.stringify(source.clip.samples)))
+      )
+        throw new Error("Review clip source changed; saved answers were kept.");
+      return {
+        ...frame,
+        image: source.image,
+        ...(frame.clip && source.clip
+          ? { clip: { ...frame.clip, video: source.clip.video } }
+          : {}),
+      };
+    }),
+  });
+  mergeReview(restored, original); // Also check review ID, commit and the complete frame set.
+  if (restored.id !== original.id) throw new Error("Review identity changed.");
+  return restored;
 }

@@ -7,9 +7,11 @@ import { z } from "zod";
 import { botProgressSchema } from "../shared/bot-progress";
 import { remoteCall, validatePairing, type Pairing } from "./security";
 import { makePairing, localRoot, writePrivate } from "./config";
-import { body, json, failure, withinRoot } from "./http";
+import { body, json, jsonText, failure, withinRoot } from "./http";
 import { diagnosticError, type DiagnosticEvent } from "../shared/diagnostics";
 import { discoverTrustedHost } from "./discovery";
+import { ReviewInbox } from "./review-inbox";
+import { reviewInboxSchema, REVIEW_PACKET_LIMIT } from "../shared/review-inbox";
 import {
   ProtocolError,
   sessionRequestSchema,
@@ -39,6 +41,9 @@ export async function createPlayerServer(
 ) {
   const file = join(options.dataDir ?? localRoot, "player", "pairing.json");
   const assetsRoot = resolve(options.assetsDir ?? "dist");
+  const reviews = new ReviewInbox(
+    join(options.dataDir ?? localRoot, "bot", "verification", "inbox"),
+  );
   const devPort = z.coerce
     .number()
     .int()
@@ -665,6 +670,58 @@ export async function createPlayerServer(
             }
             observe(status);
             json(res, status);
+            return;
+          }
+          if (req.method === "GET" && path === "/api/verify/inbox") {
+            if (role === "Bot Host") {
+              json(res, { state: "connected", reviews: await reviews.list() });
+              return;
+            }
+            if (!pairing) {
+              json(res, { state: "unpaired", reviews: [] });
+              return;
+            }
+            try {
+              json(
+                res,
+                reviewInboxSchema.parse(
+                  await remoteCall(pairing, "/v1/verify/inbox"),
+                ),
+              );
+            } catch {
+              void rediscover();
+              json(res, { state: "offline", reviews: [] });
+            }
+            return;
+          }
+          const reviewRoute = path.match(
+            /^\/api\/verify\/reviews\/([a-f0-9]{64})$/,
+          );
+          if (req.method === "GET" && reviewRoute) {
+            if (role === "Bot Host") {
+              jsonText(res, await reviews.packetText(reviewRoute[1]));
+              return;
+            }
+            if (!pairing)
+              throw new ProtocolError(
+                "NOT_PAIRED",
+                "Connect to the Mac Host to receive new reviews.",
+                409,
+              );
+            jsonText(
+              res,
+              await remoteCall<string>(
+                pairing,
+                `/v1/verify/reviews/${reviewRoute[1]}`,
+                "GET",
+                undefined,
+                {
+                  maxBytes: REVIEW_PACKET_LIMIT,
+                  timeoutMs: 30000,
+                  rawJSON: true,
+                },
+              ),
+            );
             return;
           }
           if (req.method === "GET" && path === "/api/bot/progress") {
