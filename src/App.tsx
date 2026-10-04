@@ -42,6 +42,7 @@ import { terminal, type PregameStatus } from "../shared/protocol";
 import { DesktopUpdates } from "./components/DesktopUpdates";
 import { DesktopDiagnostics } from "./components/DesktopDiagnostics";
 import { TeachVex } from "./components/TeachVex";
+import { Verify } from "./components/Verify";
 import type { PracticeState } from "./domain/practice";
 const controller = new PracticeController(readSetup());
 const pregameLabel = (state?: PregameStatus) =>
@@ -349,6 +350,7 @@ export default function App() {
   const [stop, setStop] = useState(false);
   const windowsPractice = window.desktop101?.platform === "win32";
   const [teachingPage, setTeachingPage] = useState(windowsPractice);
+  const [verifyPage, setVerifyPage] = useState(false);
   const [teachingBusy, setTeachingBusy] = useState(false);
   useEffect(() => {
     let mounted = true;
@@ -444,6 +446,7 @@ export default function App() {
           aria-label="101 practice home"
           onClick={(e) => {
             e.preventDefault();
+            setVerifyPage(false);
             if (windowsPractice) setTeachingPage(true);
             else back();
           }}
@@ -456,9 +459,10 @@ export default function App() {
         </div>
         {
           <button
-            className={`nav-item ${teachingPage ? "" : "selected"}`}
+            className={`nav-item ${teachingPage || verifyPage ? "" : "selected"}`}
             onClick={() => {
               setTeachingPage(false);
+              setVerifyPage(false);
               back();
             }}
           >
@@ -466,19 +470,29 @@ export default function App() {
             {operator
               ? "Bot Host"
               : windowsPractice
-                ? "1v1 vs MacBook"
+                ? "Play 1v1s"
                 : "Practice room"}
           </button>
         }
         {!operator && (
           <button
-            className={`nav-item ${teachingPage ? "selected" : ""}`}
-            onClick={() => setTeachingPage(true)}
+            className={`nav-item ${teachingPage && !verifyPage ? "selected" : ""}`}
+            onClick={() => {
+              setTeachingPage(true);
+              setVerifyPage(false);
+            }}
           >
             <Sparkles size={19} />
             Teach Vex{teachingBusy && <span className="status-dot" />}
           </button>
         )}
+        <button
+          className={`nav-item ${verifyPage ? "selected" : ""}`}
+          onClick={() => setVerifyPage(true)}
+        >
+          <CircleCheck size={19} />
+          Verify
+        </button>
         {!windowsPractice && (
           <button className="nav-item" onClick={() => setConnect(true)}>
             <Monitor size={19} />
@@ -551,20 +565,22 @@ export default function App() {
         <main>
           <div className="page-heading">
             <h1 id="phase-heading" tabIndex={-1}>
-              {windowsPractice
-                ? "Practice"
-                : operator
-                  ? "Bot Host."
-                  : teachingPage
-                    ? "Teach Vex."
-                    : titles[phase]}
+              {verifyPage
+                ? "Verify."
+                : windowsPractice
+                  ? "Practice"
+                  : operator
+                    ? "Bot Host."
+                    : teachingPage
+                      ? "Teach Vex."
+                      : titles[phase]}
             </h1>
             <div className="session-format">
               <Clock3 size={17} />
               <span>Summoner’s Rift</span>
             </div>
           </div>
-          {windowsPractice && !teachingPage && (
+          {windowsPractice && !teachingPage && !verifyPage && (
             <div className="mac-practice-connection">
               <p>Play a private 1v1 against Vex running on your MacBook.</p>
               <button className="secondary" onClick={() => setConnect(true)}>
@@ -573,7 +589,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {!windowsPractice && !teachingPage && (
+          {!windowsPractice && !teachingPage && !verifyPage && (
             <ConnectionStrip state={state} />
           )}
           {!windowsPractice &&
@@ -588,19 +604,26 @@ export default function App() {
                   : "Leaving the private session on both computers…"}
               </div>
             )}
-          {!windowsPractice && !operator && !teachingPage && (
+          {!windowsPractice && !operator && !teachingPage && !verifyPage && (
             <Stepper phase={phase} />
           )}
-          {!teachingPage && (state.notice || connection.error) && (
-            <div className="notice" role="status">
-              <CircleHelp size={17} />
-              {state.notice ?? connection.error}
-              <button className="text-button" onClick={() => setConnect(true)}>
-                Connection
-              </button>
-            </div>
-          )}
-          {operator ? (
+          {!teachingPage &&
+            !verifyPage &&
+            (state.notice || connection.error) && (
+              <div className="notice" role="status">
+                <CircleHelp size={17} />
+                {state.notice ?? connection.error}
+                <button
+                  className="text-button"
+                  onClick={() => setConnect(true)}
+                >
+                  Connection
+                </button>
+              </div>
+            )}
+          {verifyPage ? (
+            <Verify />
+          ) : operator ? (
             <HostRoom state={state} controller={controller} />
           ) : teachingPage ? (
             <TeachVex

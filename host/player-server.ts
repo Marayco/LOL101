@@ -1000,7 +1000,7 @@ export async function createPlayerServer(
           "Content-Type": mime[extname(target)] ?? "application/octet-stream",
           "X-Content-Type-Options": "nosniff",
           "Content-Security-Policy":
-            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+            "default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
         });
         res.end(content);
       } catch (error) {

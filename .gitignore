@@ -19,3 +19,6 @@ docs/test-reports/*.zip
 # Local test exports must never enter the repository.
 LOL101-Test-Results/
 LOL101-*.zip
+
+# Verification evidence is imported intentionally, never bundled or committed.
+public/verification/
