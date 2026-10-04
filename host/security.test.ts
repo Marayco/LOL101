@@ -13,7 +13,10 @@ import {
 import type { Server } from "node:https";
 import type { DiagnosticEvent } from "../shared/diagnostics";
 import { ProtocolError } from "../shared/protocol";
+import type { HostEngine } from "./engine";
+import { nativeStatusPackets } from "./bot/fixtures/status-packets";
 let server: Server, pair: Pairing, root: string;
+let hostEngine: HostEngine;
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "101-host-test-"));
   process.env.ONE01_DATA_DIR = root;
@@ -21,9 +24,71 @@ beforeAll(async () => {
   const { makePairing } = await import("./config");
   const result = await createHost("demo", "127.0.0.1", 0);
   server = result.server;
+  hostEngine = result.engine;
   const port = (server.address() as { port: number }).port;
   pair = makePairing(`https://127.0.0.1:${port}`);
 });
+it("delivers Python status variants over pinned HTTPS through both Mac and paired Windows gateways", async () => {
+  const { createPlayerServer } = await import("./player-server");
+  const playerDir = join(root, "status-player");
+  mkdirSync(join(playerDir, "player"), { recursive: true });
+  writeFileSync(join(playerDir, "player/pairing.json"), JSON.stringify(pair));
+  const diagnostics: DiagnosticEvent[] = [];
+  const operator = await createPlayerServer("Bot Host", 0, false, pair.url, {
+    dataDir: join(root, "status-operator"),
+  });
+  const player = await createPlayerServer("Player", 0, false, undefined, {
+    dataDir: playerDir,
+    onDiagnostic: (e) => diagnostics.push(e),
+  });
+  // The preceding controller/engine suite verifies ingestion. Inject only the
+  // observation here: use the real authenticated host route and both gateways.
+  const original = hostEngine.status.bind(hostEngine);
+  const packets = nativeStatusPackets();
+  let gameplay = packets[0];
+  const status = vi.spyOn(hostEngine, "status").mockImplementation((touch) => {
+    const value = original(touch);
+    return { ...value, league: { ...value.league, gameplay } };
+  });
+  try {
+    const all = [
+      ...packets,
+      {
+        phase: "paused" as const,
+        detail: "Mac Vex status packet rejected; controls paused",
+        errorCode: "BOT_STATUS" as const,
+      },
+    ];
+    for (const packet of all) {
+      gameplay = packet;
+      for (const gateway of [operator, player]) {
+        const response = await fetch(
+          `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}/api/connection`,
+          { headers: { "X-101-Client": "protocol-v1" } },
+        );
+        expect(response.ok).toBe(true);
+        const connection = await response.json();
+        expect(connection.reachable).toBe(true);
+        expect(connection.host.league.gameplay).toEqual(packet);
+        expect(JSON.stringify(connection)).not.toContain(pair.token);
+      }
+    }
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({
+        event: "bot_state",
+        botPhase: "paused",
+        code: "BOT_STATUS",
+      }),
+    );
+  } finally {
+    status.mockRestore();
+    await Promise.all(
+      [operator, player].map(
+        (g) => new Promise<void>((r) => g.server.close(() => r())),
+      ),
+    );
+  }
+}, 20000);
 afterAll(async () => {
   if (server)
     await new Promise<void>((resolve) => server.close(() => resolve()));

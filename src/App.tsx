@@ -1023,8 +1023,16 @@ export default function App() {
                         </p>
                         {mode === "live" &&
                           connection.host?.league.gameplay && (
-                            <p role="status">
+                            <p
+                              role={
+                                connection.host.league.gameplay.errorCode
+                                  ? "alert"
+                                  : "status"
+                              }
+                            >
                               Vex · {connection.host.league.gameplay.detail}
+                              {connection.host.league.gameplay.errorCode &&
+                                ` · ${connection.host.league.gameplay.errorCode}`}
                             </p>
                           )}
                       </div>
