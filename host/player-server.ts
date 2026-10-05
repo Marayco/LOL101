@@ -1,5 +1,6 @@
 import { ReviewCompletionLog } from "./review-completions";
 import { CompletedDatasets } from "./completed-datasets";
+import { reviewCatalog } from "./review-catalog";
 import {
   DATASET_BODY_LIMIT,
   datasetUploadSchema,
@@ -691,7 +692,10 @@ export async function createPlayerServer(
           }
           if (req.method === "GET" && path === "/api/verify/inbox") {
             if (role === "Bot Host") {
-              json(res, { state: "connected", reviews: await reviews.list() });
+              json(res, {
+                state: "connected",
+                reviews: await reviewCatalog(reviews, datasets),
+              });
               return;
             }
             if (!pairing) {

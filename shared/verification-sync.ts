@@ -2,6 +2,7 @@ import {
   readVerification,
   receiveVerification,
   readBatchState,
+  recordAcceptedReview,
 } from "./verification-store";
 import { verificationBundleSchema, verifyMedia } from "./verification";
 import { readReviewResponse, type ReviewPacketSummary } from "./review-inbox";
@@ -79,6 +80,15 @@ export async function receiveInboxReviews(
           sha256: item.sha256,
         });
         state.verified.add(item.reviewId);
+      }
+      if (item.accepted) {
+        if (
+          item.accepted.packetId !== item.packetId ||
+          item.accepted.packetSha256 !== item.sha256 ||
+          item.accepted.frameCount !== item.frameCount
+        )
+          throw Error("Accepted review source changed");
+        await recordAcceptedReview(item.reviewId, item.accepted);
       }
       rows.push({
         id: saved.id,

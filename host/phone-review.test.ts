@@ -1,15 +1,18 @@
 import { it, expect } from "vitest";
-import { mkdtemp, readFile, rm, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, rm, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import https from "node:https";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chromium } from "@playwright/test";
 import { verificationBundleSchema } from "../shared/verification";
 import { selectedRegionReview } from "../shared/region-review";
 import { ReviewInbox } from "./review-inbox";
 import { createPhoneReview } from "./phone-review";
+import { reviewCatalog } from "./review-catalog";
+import { ReviewCompletionLog } from "./review-completions";
+import { CompletedDatasets } from "./completed-datasets";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "101-phone-test-"));
@@ -209,6 +212,56 @@ it("limits capability scope, expires, validates origin and idempotently saves/co
       (await readdir(join(f.root, "bot/verification/completed-datasets")))
         .length,
     ).toBe(1);
+    const inbox = new ReviewInbox(join(f.root, "bot/verification/inbox"));
+    const inspected = new CompletedDatasets(
+      join(f.root, "bot/verification/completed-datasets"),
+      inbox,
+      new ReviewCompletionLog(
+        join(f.root, "bot/verification/completions"),
+        inbox,
+      ),
+    );
+    const catalog = await reviewCatalog(inbox, inspected);
+    expect((await reviewCatalog(inbox, inspected))[0].accepted).toEqual(
+      catalog[0].accepted,
+    );
+    expect(catalog[0].accepted).toMatchObject({
+      packetId: catalog[0].packetId,
+      packetSha256: catalog[0].sha256,
+      frameCount: 2,
+      annotationCount: 4,
+    });
+    expect((await inbox.packet(catalog[0].packetId)).annotations).toHaveLength(
+      0,
+    );
+    const archiveDir = (
+      await readdir(join(f.root, "bot/verification/completed-datasets"))
+    )[0];
+    const archive = join(
+      f.root,
+      "bot/verification/completed-datasets",
+      archiveDir,
+      "completed-review.zip",
+    );
+    const bytes = await readFile(archive);
+    await writeFile(archive, Buffer.concat([bytes, Buffer.from("changed")]));
+    expect((await reviewCatalog(inbox, inspected))[0].accepted).toBeUndefined();
+    await writeFile(archive, bytes);
+    const sourceFile = join(inbox.root, catalog[0].packetId + ".json"),
+      metaFile = join(inbox.root, catalog[0].packetId + ".meta.json");
+    const originalBytes = await readFile(sourceFile),
+      originalMeta = await readFile(metaFile);
+    const changed = JSON.parse(originalBytes.toString());
+    changed.sourceCommit = "b".repeat(40);
+    const changedBytes = Buffer.from(JSON.stringify(changed)),
+      meta = JSON.parse(originalMeta.toString());
+    meta.sha256 = createHash("sha256").update(changedBytes).digest("hex");
+    meta.bytes = changedBytes.length;
+    await writeFile(sourceFile, changedBytes);
+    await writeFile(metaFile, JSON.stringify(meta));
+    expect((await reviewCatalog(inbox, inspected))[0].accepted).toBeUndefined();
+    await writeFile(sourceFile, originalBytes);
+    await writeFile(metaFile, originalMeta);
     clock += 60001;
     expect((await request(origin, "/state", undefined, cookie)).status).toBe(
       410,

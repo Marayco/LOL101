@@ -1,5 +1,6 @@
 /** Batch lifecycle is separate from untouched schema-1 evidence and label history. */
 import { z } from "zod";
+import type { ReviewAcceptance } from "./review-inbox";
 import {
   latestAnnotation,
   frameAnswerComplete,
@@ -67,6 +68,7 @@ export const batchStateSchema = z
   });
 export type BatchState = z.infer<typeof batchStateSchema>;
 export type BatchSummary = {
+  acceptedElsewhere?: ReviewAcceptance;
   id: string;
   title: string;
   total: number;

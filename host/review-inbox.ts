@@ -98,6 +98,13 @@ export class ReviewInbox {
   async packetText(id: string) {
     return (await this.readPacket(id)).text;
   }
+  /** Strong cache binding; bounded bytes only, without repeated image decoding. */
+  async fingerprint(id: string) {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw Error("Invalid packet identity");
+    const meta = await this.read(`${id}.meta.json`, 4000),
+      bytes = await this.read(`${id}.json`, REVIEW_PACKET_LIMIT);
+    return digest(meta) + ":" + digest(bytes);
+  }
   async enqueue(value: VerificationBundle) {
     const bundle = await verifyMedia(verificationBundleSchema.parse(value));
     if (bundle.annotations.length)

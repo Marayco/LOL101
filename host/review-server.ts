@@ -11,6 +11,7 @@ import { localAddress, safeEqual } from "./security";
 import { json, jsonText, body, failure } from "./http";
 import { ProtocolError, type HostStatus } from "../shared/protocol";
 import { ReviewInbox } from "./review-inbox";
+import { reviewCatalog } from "./review-catalog";
 import { startDiscoveryResponder } from "./discovery";
 
 export async function createReviewHost(
@@ -96,7 +97,7 @@ export async function createReviewHost(
         if (req.method === "GET" && path === "/v1/verify/inbox")
           return json(res, {
             state: "connected",
-            reviews: await reviews.list(),
+            reviews: await reviewCatalog(reviews, datasets),
           });
         if (req.method === "POST" && path === "/v1/verify/completions") {
           json(res, await completions.record(await body(req)));

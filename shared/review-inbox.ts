@@ -1,4 +1,16 @@
 import { z } from "zod";
+export const reviewAcceptanceSchema = z
+  .object({
+    packetId: z.string().regex(/^[a-f0-9]{64}$/),
+    packetSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    completionId: z.string().uuid(),
+    archiveSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    acceptedAt: z.string().datetime(),
+    frameCount: z.number().int().min(1).max(100),
+    annotationCount: z.number().int().min(1).max(10000),
+  })
+  .strict();
+export type ReviewAcceptance = z.infer<typeof reviewAcceptanceSchema>;
 export const REVIEW_PACKET_LIMIT = 25_000_000;
 export const reviewPacketSummarySchema = z.object({
   packetId: z.string().regex(/^[a-f0-9]{64}$/),
@@ -8,6 +20,7 @@ export const reviewPacketSummarySchema = z.object({
   frameCount: z.number().int().min(1).max(100),
   bytes: z.number().int().min(1).max(REVIEW_PACKET_LIMIT),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  accepted: reviewAcceptanceSchema.optional(),
 });
 export const reviewInboxSchema = z.object({
   state: z.enum(["connected", "offline", "unpaired"]),

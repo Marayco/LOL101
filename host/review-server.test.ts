@@ -9,12 +9,26 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomBytes, randomUUID, X509Certificate } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  X509Certificate,
+} from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createReviewHost } from "./review-server";
 import { ReviewInbox } from "./review-inbox";
 import { remoteCall, type Pairing } from "./security";
-import { verificationBundleSchema } from "../shared/verification";
+import {
+  verificationBundleSchema,
+  annotate,
+  unknownLabels,
+} from "../shared/verification";
+import {
+  annotationDigest,
+  batchStateSchema,
+} from "../shared/verification-batch";
+import { completedReviewZip } from "../shared/verification-zip";
 import { createPlayerServer } from "./player-server";
 it("review-only host reuses trust, delivers through a Player gateway and refuses every practice command", async () => {
   const root = mkdtempSync(join(tmpdir(), "101-review-only-"));
@@ -181,6 +195,51 @@ it("review-only host reuses trust, delivers through a Player gateway and refuses
     );
     expect(log.request).toEqual(completion);
     expect(log.request).not.toHaveProperty("annotations");
+    const receiptOnlyCatalog = await remoteCall<{
+      reviews: Array<{ accepted?: unknown }>;
+    }>(pair, "/v1/verify/inbox");
+    expect(receiptOnlyCatalog.reviews[0].accepted).toBeUndefined();
+    let answered = fixture;
+    for (const frame of fixture.frames)
+      answered = annotate(answered, frame.id, unknownLabels());
+    const request = {
+      ...completion,
+      completionId: randomUUID(),
+      reviewerId: randomUUID(),
+      annotationsSha256: await annotationDigest(answered),
+    };
+    const state = batchStateSchema.parse({
+      schema: 1,
+      phase: "completed",
+      origin: "reviewer",
+      lockedAt: request.completedAt,
+      packet: { packetId: item.packetId, sha256: item.sha256 },
+      request,
+    });
+    const zip = Buffer.from(completedReviewZip(answered, state));
+    const uploaded = await fetch(url + "/api/verify/datasets", {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({
+        schema: 1,
+        zipSha256: createHash("sha256").update(zip).digest("hex"),
+        zipBase64: zip.toString("base64"),
+      }),
+    });
+    expect(uploaded.status).toBe(200);
+    expect(
+      await (await fetch(url + "/api/verify/inbox", { headers })).json(),
+    ).toMatchObject({
+      reviews: [
+        {
+          accepted: {
+            packetId: item.packetId,
+            packetSha256: item.sha256,
+            completionId: request.completionId,
+          },
+        },
+      ],
+    });
 
     expect(await inbox.enqueue(fixture)).toEqual(item);
     for (const [name, bytes] of before)

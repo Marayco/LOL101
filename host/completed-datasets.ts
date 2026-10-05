@@ -260,6 +260,29 @@ export class CompletedDatasets {
   }
   /** Local read-only inspection repeats the same archive/source proof. A receipt
    * without its valid immutable ZIP is never returned as human evidence. */
+  async proofFingerprint(name: string) {
+    if (!/^[a-f0-9]{64}\.[a-fA-F0-9-]{36}$/.test(name)) throw invalid();
+    const root = await lstat(this.root);
+    if (!root.isDirectory() || root.isSymbolicLink()) throw invalid();
+    const dir = join(this.root, name);
+    const receipt = await this.read(dir, "receipt.json", 4000),
+      bytes = await this.read(dir, "completed-review.zip", COMPLETED_ZIP_LIMIT);
+    const log = await this.read(this.completions.root, name + ".json", 20000);
+    if (
+      JSON.stringify((await readdir(dir)).sort()) !==
+      JSON.stringify(["completed-review.zip", "receipt.json"])
+    )
+      throw invalid();
+    return (
+      sha(receipt) +
+      ":" +
+      sha(bytes) +
+      ":" +
+      sha(log) +
+      ":" +
+      (await this.inbox.fingerprint(name.slice(0, 64)))
+    );
+  }
   async inspect(name: string) {
     if (!/^[a-f0-9]{64}\.[a-fA-F0-9-]{36}$/.test(name)) throw invalid();
     const root = await lstat(this.root);

@@ -17,6 +17,7 @@ import {
   type BatchSummary,
   type CompletionRequest,
 } from "./verification-batch";
+import { reviewAcceptanceSchema, type ReviewAcceptance } from "./review-inbox";
 async function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const r = indexedDB.open("101-verification", 1);
@@ -101,6 +102,7 @@ async function commitVerification(
       let result = value;
       const current = store.get("current"),
         archived = store.get(`review:${value.id}`),
+        accepted = store.get(`accepted:${value.id}`),
         lifecycle = store.get(`batch:${value.id}`);
       lifecycle.onsuccess = () => {
         try {
@@ -112,6 +114,26 @@ async function commitVerification(
           const storedState = lifecycle.result
             ? batchStateSchema.parse(lifecycle.result)
             : undefined;
+          if (accepted.result && !arrival) {
+            const proof = reviewAcceptanceSchema.parse(accepted.result);
+            if (
+              proof.packetId === storedState?.packet?.packetId &&
+              proof.packetSha256 === storedState.packet.sha256 &&
+              (finish ||
+                value.annotations.some(
+                  (a) =>
+                    !existing.some((b) =>
+                      b.annotations.some(
+                        (saved: VerificationBundle["annotations"][number]) =>
+                          JSON.stringify(saved) === JSON.stringify(a),
+                      ),
+                    ),
+                ))
+            )
+              throw Error(
+                "Completed on phone/Mac. Local answers and drafts are preserved.",
+              );
+          }
           if (
             storedState?.phase === "completed" &&
             !arrival &&
@@ -234,7 +256,20 @@ export async function listBatches(): Promise<BatchSummary[]> {
             if (!raw) store.put(state, `batch:${b.id}`);
             // Archive an old current-only profile without changing its original current value.
             if (!records.has(`review:${b.id}`)) store.put(b, `review:${b.id}`);
-            rows.push(summarizeBatch(b, state));
+            const row = summarizeBatch(b, state);
+            const accepted = records.get(`accepted:${b.id}`);
+            if (accepted && state.phase !== "completed") {
+              const parsed = reviewAcceptanceSchema.parse(accepted);
+              if (
+                parsed.packetId === state.packet?.packetId &&
+                parsed.packetSha256 === state.packet.sha256 &&
+                parsed.frameCount === b.frames.length
+              ) {
+                row.acceptedElsewhere = parsed;
+                row.status = "completed";
+              }
+            }
+            rows.push(row);
           }
         } catch (e) {
           tx.abort();
@@ -251,6 +286,44 @@ export async function listBatches(): Promise<BatchSummary[]> {
 }
 export async function listVerifications() {
   return (await listBatches()).map((b) => b.id);
+}
+/** Separate external status: never imports answers or overwrites local lifecycle/drafts. */
+export async function recordAcceptedReview(
+  id: string,
+  value: ReviewAcceptance,
+) {
+  const accepted = reviewAcceptanceSchema.parse(value),
+    db = await database();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("reviews", "readwrite"),
+        store = tx.objectStore("reviews");
+      const bundle = store.get(`review:${id}`),
+        lifecycle = store.get(`batch:${id}`);
+      lifecycle.onsuccess = () => {
+        try {
+          const b = verificationBundleSchema.parse(bundle.result),
+            state = batchStateSchema.parse(lifecycle.result);
+          if (
+            b.id !== id ||
+            accepted.packetId !== state.packet?.packetId ||
+            accepted.packetSha256 !== state.packet.sha256 ||
+            accepted.frameCount !== b.frames.length
+          )
+            throw Error("Accepted review does not match this source packet");
+          store.put(accepted, `accepted:${id}`);
+        } catch (e) {
+          tx.abort();
+          reject(e);
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
 }
 export async function receiveVerification(
   value: VerificationBundle,

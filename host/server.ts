@@ -1,5 +1,6 @@
 import { ReviewCompletionLog } from "./review-completions";
 import { CompletedDatasets } from "./completed-datasets";
+import { reviewCatalog } from "./review-catalog";
 import https from "node:https";
 import { acquireHostLock } from "./lock";
 import { readFileSync, existsSync } from "node:fs";
@@ -85,7 +86,10 @@ export async function createHost(
               403,
             );
           if (req.method === "GET" && path === "/v1/verify/inbox") {
-            json(res, { state: "connected", reviews: await reviews.list() });
+            json(res, {
+              state: "connected",
+              reviews: await reviewCatalog(reviews, datasets),
+            });
             return;
           }
           if (req.method === "POST" && path === "/v1/verify/completions") {

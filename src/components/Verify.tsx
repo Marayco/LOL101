@@ -104,13 +104,15 @@ function changedFields(a: VerificationLabels, b: VerificationLabels) {
   return out;
 }
 const historyStatus = (b: BatchSummary) =>
-  b.state.origin === "legacy"
-    ? "Earlier review · saved locally"
-    : b.state.receipt
-      ? "Logged on Mac"
-      : b.state.request
-        ? "Pending Mac confirmation"
-        : "Completed locally · no server batch";
+  b.acceptedElsewhere
+    ? "Completed on phone/Mac · source and archive verified"
+    : b.state.origin === "legacy"
+      ? "Earlier review · saved locally"
+      : b.state.receipt
+        ? "Logged on Mac"
+        : b.state.request
+          ? "Pending Mac confirmation"
+          : "Completed locally · no server batch";
 export function Verify() {
   const deliveryBridge = window.desktop101?.reviewDelivery;
   const [delivery, setDelivery] = useState<ReviewDeliveryStatus>();
@@ -300,13 +302,15 @@ export function Verify() {
       const row = rows.find((r) => r.id === next.id)!;
       syncState.current.verified.add(next.id);
       setNotice("");
-      if (row.state.phase === "completed") {
+      if (row.state.phase === "completed" || row.acceptedElsewhere) {
         setBundle(undefined);
         bundleRef.current = undefined;
         put(key + "-active-batch", null);
         setRecoveryId(next.id);
         setNotice(
-          "This batch is already reviewed and locked in Completed history.",
+          row.acceptedElsewhere
+            ? "Completed on phone/Mac. Local answers and drafts are preserved."
+            : "This batch is already reviewed and locked in Completed history.",
         );
         return;
       }
@@ -440,7 +444,7 @@ export function Verify() {
     colors = bundle && confirmedTeamColors(bundle),
     current = batches.find((r) => r.id === bundle?.id);
   function checkpoint(value: VerificationLabels) {
-    if (!bundle || !frame) return;
+    if (!bundle || !frame || current?.acceptedElsewhere) return;
     const changed =
       !equal(value, saved?.labels ?? unknownLabels()) ||
       answered.current.length > 0;
@@ -463,7 +467,12 @@ export function Verify() {
       );
   }
   function edit(update: Partial<VerificationLabels>, fields?: string[]) {
-    if (busyRef.current || current?.state.phase === "completed") return;
+    if (
+      busyRef.current ||
+      current?.state.phase === "completed" ||
+      Boolean(current?.acceptedElsewhere)
+    )
+      return;
     const next = { ...labels, ...update };
     answered.current = [
       ...new Set([
@@ -513,7 +522,8 @@ export function Verify() {
       !bundle ||
       !frame ||
       busyRef.current ||
-      current?.state.phase === "completed"
+      current?.state.phase === "completed" ||
+      Boolean(current?.acceptedElsewhere)
     )
       return;
     busyRef.current = true;
@@ -613,11 +623,17 @@ export function Verify() {
       i >= bundle.frames.length
     )
       return;
-    selectFrame(bundle, i, current?.state.phase === "completed");
+    selectFrame(
+      bundle,
+      i,
+      current?.state.phase === "completed" ||
+        Boolean(current?.acceptedElsewhere),
+    );
     setNotice("");
   }
   function showQueue() {
-    if (dirty || busyRef.current) return;
+    if ((dirty && !current?.acceptedElsewhere) || busyRef.current) return;
+    if (current?.acceptedElsewhere) setDirty(false); // Backed-up local draft stays untouched.
     bundleRef.current = undefined;
     setBundle(undefined);
     put(key + "-active-batch", null);
@@ -947,108 +963,127 @@ export function Verify() {
                   <div>
                     <h3>{b.title}</h3>
                     <p className="verify-batch-id">{b.id}</p>
-                    <p>
-                      {b.total} of {b.total} frames saved ·{" "}
-                      {b.state.origin === "legacy" ? "Last saved" : "Completed"}{" "}
-                      {new Date(
-                        b.state.request?.completedAt ??
-                          b.lastSavedAt ??
-                          b.state.lockedAt!,
-                      ).toLocaleString()}
-                    </p>
-                    <p className="verify-log-state">
-                      {historyStatus(b)}
-                      {b.state.receipt &&
-                        ` · ${new Date(b.state.receipt.loggedAt).toLocaleString()}`}
-                    </p>
-                    {b.state.origin === "legacy" && (
-                      <p className="verify-history-note">
-                        All frames were saved in an earlier version. No
-                        submission or Mac acknowledgment is assumed.
+                    {b.acceptedElsewhere && (
+                      <p>
+                        Completed on phone/Mac ·{" "}
+                        {b.acceptedElsewhere.frameCount} source frames ·{" "}
+                        {b.acceptedElsewhere.annotationCount} saved records ·{" "}
+                        {new Date(
+                          b.acceptedElsewhere.acceptedAt,
+                        ).toLocaleString()}
+                        . Local Windows answers and drafts are preserved.
                       </p>
                     )}
-                    {b.state.request && (
-                      <p className="verify-log-state" role="status">
-                        {datasetSyncMessage(datasets[b.id])}
-                      </p>
-                    )}
-                    {delivery?.batches[b.id] && (
-                      <p className="verify-log-state" role="status">
-                        Discord ZIP ·{" "}
-                        {delivery.batches[b.id] === "delivered"
-                          ? "Delivered"
-                          : delivery.batches[b.id] === "uncertain"
-                            ? "Uncertain · check Discord before retrying"
-                            : delivery.batches[b.id]}
-                      </p>
+                    {!b.acceptedElsewhere && (
+                      <>
+                        <p>
+                          {b.total} of {b.total} frames saved ·{" "}
+                          {b.state.origin === "legacy"
+                            ? "Last saved"
+                            : "Completed"}{" "}
+                          {new Date(
+                            b.state.request?.completedAt ??
+                              b.lastSavedAt ??
+                              b.state.lockedAt!,
+                          ).toLocaleString()}
+                        </p>
+                        <p className="verify-log-state">
+                          {historyStatus(b)}
+                          {b.state.receipt &&
+                            ` · ${new Date(b.state.receipt.loggedAt).toLocaleString()}`}
+                        </p>
+                        {b.state.origin === "legacy" && (
+                          <p className="verify-history-note">
+                            All frames were saved in an earlier version. No
+                            submission or Mac acknowledgment is assumed.
+                          </p>
+                        )}
+                        {b.state.request && (
+                          <p className="verify-log-state" role="status">
+                            {datasetSyncMessage(datasets[b.id])}
+                          </p>
+                        )}
+                        {delivery?.batches[b.id] && (
+                          <p className="verify-log-state" role="status">
+                            Discord ZIP ·{" "}
+                            {delivery.batches[b.id] === "delivered"
+                              ? "Delivered"
+                              : delivery.batches[b.id] === "uncertain"
+                                ? "Uncertain · check Discord before retrying"
+                                : delivery.batches[b.id]}
+                          </p>
+                        )}
+                      </>
                     )}
                   </div>
-                  <div className="verify-history-actions">
-                    {deliveryBridge &&
-                      delivery &&
-                      ["failed", "uncertain"].includes(
-                        delivery.batches[b.id],
-                      ) && (
+                  {!b.acceptedElsewhere && (
+                    <div className="verify-history-actions">
+                      {deliveryBridge &&
+                        delivery &&
+                        ["failed", "uncertain"].includes(
+                          delivery.batches[b.id],
+                        ) && (
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={busy || !delivery.enabled}
+                            onClick={() =>
+                              void deliveryBridge
+                                .retry(delivery.batchKeys[b.id])
+                                .catch(() =>
+                                  setNotice(
+                                    "ZIP retry could not be saved. Original answers remain available.",
+                                  ),
+                                )
+                            }
+                          >
+                            Confirm retry Discord ZIP
+                          </button>
+                        )}
+                      {b.state.request && (
                         <button
                           type="button"
                           className="secondary"
-                          disabled={busy || !delivery.enabled}
-                          onClick={() =>
-                            void deliveryBridge
-                              .retry(delivery.batchKeys[b.id])
-                              .catch(() =>
-                                setNotice(
-                                  "ZIP retry could not be saved. Original answers remain available.",
-                                ),
-                              )
+                          disabled={
+                            busy ||
+                            Boolean(syncingDataset) ||
+                            datasets[b.id]?.phase === "accepted"
                           }
+                          onClick={() => void syncAnswers(b.id)}
                         >
-                          Confirm retry Discord ZIP
+                          {datasets[b.id]?.phase === "accepted"
+                            ? "Accepted on Mac"
+                            : syncingDataset === b.id
+                              ? "Sending answers…"
+                              : datasets[b.id]
+                                ? "Retry sync"
+                                : "Sync answers to Mac"}
                         </button>
                       )}
-                    {b.state.request && (
                       <button
                         type="button"
                         className="secondary"
-                        disabled={
-                          busy ||
-                          Boolean(syncingDataset) ||
-                          datasets[b.id]?.phase === "accepted"
-                        }
-                        onClick={() => void syncAnswers(b.id)}
+                        disabled={busy}
+                        onClick={() => void exportCompletedZip(b.id)}
                       >
-                        {datasets[b.id]?.phase === "accepted"
-                          ? "Accepted on Mac"
-                          : syncingDataset === b.id
-                            ? "Sending answers…"
-                            : datasets[b.id]
-                              ? "Retry sync"
-                              : "Sync answers to Mac"}
+                        Export completed ZIP
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => void exportCompletedZip(b.id)}
-                    >
-                      Export completed ZIP
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() =>
-                        void viewCompleted(b.id).catch(() =>
-                          setNotice(
-                            "Saved frames could not be opened. Your backup remains available.",
-                          ),
-                        )
-                      }
-                    >
-                      View saved frames
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          void viewCompleted(b.id).catch(() =>
+                            setNotice(
+                              "Saved frames could not be opened. Your backup remains available.",
+                            ),
+                          )
+                        }
+                      >
+                        View saved frames
+                      </button>
+                    </div>
+                  )}
                   <Lock size={17} aria-label="Completed and locked" />
                 </article>
               ))}
@@ -1065,7 +1100,7 @@ export function Verify() {
           <div className="verify-batch-bar">
             <button
               className="secondary"
-              disabled={dirty || busy}
+              disabled={(dirty && !current?.acceptedElsewhere) || busy}
               onClick={showQueue}
             >
               <ChevronLeft size={15} /> All batches
@@ -1077,9 +1112,11 @@ export function Verify() {
               <span className="verify-batch-id">{bundle.id}</span>
             </div>
             <span
-              className={`verify-badge ${current?.state.phase === "completed" ? "is-completed" : "is-in_progress"}`}
+              className={`verify-badge ${current?.state.phase === "completed" || Boolean(current?.acceptedElsewhere) ? "is-completed" : "is-in_progress"}`}
             >
-              {reviewed} saved · {bundle.frames.length - reviewed} remaining
+              {current?.acceptedElsewhere
+                ? "Completed on phone/Mac · local draft retained"
+                : `${reviewed} saved · ${bundle.frames.length - reviewed} remaining`}
             </span>
           </div>
           <div className="verify-progress">
@@ -1147,7 +1184,8 @@ export function Verify() {
             <div className="verify-evidence">
               <div className="verify-image-heading">
                 <strong>
-                  {current?.state.phase === "completed"
+                  {current?.state.phase === "completed" ||
+                  Boolean(current?.acceptedElsewhere)
                     ? "Saved image · read only"
                     : frame.regionReview
                       ? "Review selected regions"
@@ -1162,7 +1200,11 @@ export function Verify() {
                 key={frame.id}
                 frame={frame}
                 value={labels.localization}
-                disabled={busy || current?.state.phase === "completed"}
+                disabled={
+                  busy ||
+                  current?.state.phase === "completed" ||
+                  Boolean(current?.acceptedElsewhere)
+                }
                 onChange={(localization) =>
                   edit({ localization }, ["localization"])
                 }
@@ -1190,7 +1232,11 @@ export function Verify() {
                 <VerifyRegions
                   frame={frame}
                   value={labels.regionAnswers}
-                  disabled={busy || current?.state.phase === "completed"}
+                  disabled={
+                    busy ||
+                    current?.state.phase === "completed" ||
+                    Boolean(current?.acceptedElsewhere)
+                  }
                   onChange={(regionAnswers) =>
                     edit({ regionAnswers }, ["regionAnswers"])
                   }
@@ -1198,7 +1244,11 @@ export function Verify() {
               ) : (
                 <fieldset
                   className="verify-form"
-                  disabled={busy || current?.state.phase === "completed"}
+                  disabled={
+                    busy ||
+                    current?.state.phase === "completed" ||
+                    Boolean(current?.acceptedElsewhere)
+                  }
                 >
                   <legend>Visible minions in this image</legend>
                   <p>
@@ -1264,55 +1314,59 @@ export function Verify() {
                   </details>
                 </fieldset>
               )}
-              {current?.state.phase !== "completed" && (
-                <div className="verify-actions">
-                  <button
-                    className="primary"
-                    disabled={busy || !regionsAnswered}
-                    onClick={() =>
-                      void save(
-                        reviewed === bundle.frames.length && !dirty
-                          ? "finish"
-                          : "next",
-                      )
-                    }
-                  >
-                    {reviewed === bundle.frames.length && !dirty
-                      ? "Complete & lock batch"
-                      : reviewed + (savedComplete ? 0 : 1) ===
-                          bundle.frames.length
-                        ? "Save & complete batch"
-                        : "Save & next"}
-                    <ChevronRight size={15} />
-                  </button>
-                  <button
-                    className="secondary"
-                    disabled={busy || !regionsAnswered}
-                    title="Save this answer before seeing the original bot record"
-                    onClick={() => void save("compare")}
-                  >
-                    {comparisonAvailable ? "Save & compare" : "Save"}
-                  </button>
-                  {dirty && (
+              {current?.state.phase !== "completed" &&
+                !current?.acceptedElsewhere && (
+                  <div className="verify-actions">
                     <button
-                      className="verify-discard"
-                      disabled={busy}
-                      onClick={() => {
-                        put(draftKey(bundle, frame), null);
-                        selectFrame(bundle, index);
-                        setNotice(
-                          "Unsaved edits discarded. Saved answers are unchanged.",
-                        );
-                      }}
+                      className="primary"
+                      disabled={busy || !regionsAnswered}
+                      onClick={() =>
+                        void save(
+                          reviewed === bundle.frames.length && !dirty
+                            ? "finish"
+                            : "next",
+                        )
+                      }
                     >
-                      Discard changes
+                      {reviewed === bundle.frames.length && !dirty
+                        ? "Complete & lock batch"
+                        : reviewed + (savedComplete ? 0 : 1) ===
+                            bundle.frames.length
+                          ? "Save & complete batch"
+                          : "Save & next"}
+                      <ChevronRight size={15} />
                     </button>
-                  )}
-                </div>
-              )}
+                    <button
+                      className="secondary"
+                      disabled={busy || !regionsAnswered}
+                      title="Save this answer before seeing the original bot record"
+                      onClick={() => void save("compare")}
+                    >
+                      {comparisonAvailable ? "Save & compare" : "Save"}
+                    </button>
+                    {dirty && (
+                      <button
+                        className="verify-discard"
+                        disabled={busy}
+                        onClick={() => {
+                          put(draftKey(bundle, frame), null);
+                          selectFrame(bundle, index);
+                          setNotice(
+                            "Unsaved edits discarded. Saved answers are unchanged.",
+                          );
+                        }}
+                      >
+                        Discard changes
+                      </button>
+                    )}
+                  </div>
+                )}
               <p className="verify-save-help">
-                {current?.state.phase === "completed"
-                  ? "Completed answers are read only. Use All batches to return."
+                {current?.state.phase === "completed" ||
+                Boolean(current?.acceptedElsewhere)
+                  ? current?.acceptedElsewhere
+                    ? "Completed on phone/Mac. Your local draft is retained; use All batches to return."
+                    : "Completed answers are read only. Use All batches to return."
                   : dirty
                     ? "Save before changing frames or returning to the queue."
                     : reviewed === bundle.frames.length ||
