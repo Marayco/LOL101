@@ -55,13 +55,11 @@ test("neutral regional review survives draft reload, zoom, explicit skip, lock a
   await page
     .locator(".verify-recovery")
     .evaluate((e: HTMLDetailsElement) => (e.open = true));
-  await page
-    .getByLabel("Import review JSON", { exact: true })
-    .setInputFiles({
-      name: "region.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(bundle)),
-    });
+  await page.getByLabel("Import review JSON", { exact: true }).setInputFiles({
+    name: "region.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(bundle)),
+  });
   await expect(
     page.getByRole("group", { name: "Region 1", exact: true }),
   ).toBeVisible();
@@ -97,6 +95,22 @@ test("neutral regional review survives draft reload, zoom, explicit skip, lock a
     .getByRole("button", { name: "Obscured / multiple / unsure", exact: true })
     .click();
   await expect(save).toBeDisabled();
+  await page
+    .locator(".verify-recovery")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
+  const partialDownload = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Export backup", exact: true })
+    .click();
+  const partial = verificationBundleSchema.parse(
+    JSON.parse(await readFile((await (await partialDownload).path())!, "utf8")),
+  );
+  expect(partial.annotations[0].labels.regionAnswers).toEqual([
+    { regionId: "candidate-1", classification: "obscured_multiple_unsure" },
+  ]);
+  await page
+    .locator(".verify-recovery")
+    .evaluate((e: HTMLDetailsElement) => (e.open = false));
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
   await expect(

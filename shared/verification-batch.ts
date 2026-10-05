@@ -1,6 +1,10 @@
 /** Batch lifecycle is separate from untouched schema-1 evidence and label history. */
 import { z } from "zod";
-import { latestAnnotation, type VerificationBundle } from "./verification";
+import {
+  latestAnnotation,
+  frameAnswerComplete,
+  type VerificationBundle,
+} from "./verification";
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
 export const completionRequestSchema = z
   .object({
@@ -83,12 +87,20 @@ export function matchesReceipt(
   );
 }
 export function savedFrameCount(b: VerificationBundle) {
-  return b.frames.filter((f) => latestAnnotation(b, f.id)).length;
+  return b.frames.filter((f) =>
+    frameAnswerComplete(f, latestAnnotation(b, f.id)?.labels),
+  ).length;
 }
 export function firstUnsavedFrame(b: VerificationBundle, after = -1) {
   for (let n = 1; n <= b.frames.length; n++) {
     const i = (after + n) % b.frames.length;
-    if (!latestAnnotation(b, b.frames[i].id)) return i;
+    if (
+      !frameAnswerComplete(
+        b.frames[i],
+        latestAnnotation(b, b.frames[i].id)?.labels,
+      )
+    )
+      return i;
   }
   return -1;
 }

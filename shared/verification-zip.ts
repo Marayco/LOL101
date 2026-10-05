@@ -2,6 +2,7 @@
 import {
   verificationBundleSchema,
   latestAnnotation,
+  frameAnswerComplete,
   type VerificationBundle,
 } from "./verification";
 import { batchStateSchema, type BatchState } from "./verification-batch";
@@ -23,7 +24,9 @@ export function completedReviewZip(
     state = batchStateSchema.parse(rawState);
   if (
     state.phase !== "completed" ||
-    bundle.frames.some((f) => !latestAnnotation(bundle, f.id))
+    bundle.frames.some(
+      (f) => !frameAnswerComplete(f, latestAnnotation(bundle, f.id)?.labels),
+    )
   )
     throw Error("Only a completed, locked batch can be exported as ZIP.");
   if (

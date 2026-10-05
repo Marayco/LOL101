@@ -1,6 +1,8 @@
 import fixture from "../tests/fixtures/verification.json";
 import { expect, test } from "vitest";
 import { selectedRegionReview } from "./region-review";
+import { savedFrameCount, firstUnsavedFrame } from "./verification-batch";
+import { completedReviewZip } from "./verification-zip";
 import {
   annotate,
   mergeReview,
@@ -64,9 +66,6 @@ test("regional classifications and explicit skips preserve independent unknown c
   );
   expect(b.annotations[1].labels.minions.ally.value).toBeNull();
   expect(b.annotations[1].labels.localization).toBeUndefined();
-  expect(() => annotate(b, b.frames[0].id, unknownLabels())).toThrow(
-    "explicitly skip",
-  );
   expect(() =>
     annotate(b, b.frames[0].id, {
       ...labels,
@@ -76,6 +75,47 @@ test("regional classifications and explicit skips preserve independent unknown c
   expect(() => annotate(source, source.frames[0].id, labels)).toThrow(
     "require original",
   );
+});
+test("partial regional backups preserve answers but cannot be counted complete or exported as locked ZIP", () => {
+  const s = spec();
+  s.frames[0].regionReview.regions.push({
+    ...s.frames[0].regionReview.regions[0],
+    id: "candidate-2",
+    x: 0.5,
+  });
+  let b = selectedRegionReview(source, s);
+  b = annotate(b, b.frames[0].id, {
+    ...unknownLabels(),
+    regionAnswers: [
+      { regionId: "candidate-1", classification: "enemy_minion" },
+    ],
+  });
+  const restored = verificationBundleSchema.parse(
+    JSON.parse(JSON.stringify(b)),
+  );
+  expect(restored.annotations[0].labels.regionAnswers).toEqual(
+    b.annotations[0].labels.regionAnswers,
+  );
+  expect(savedFrameCount(restored)).toBe(0);
+  expect(firstUnsavedFrame(restored)).toBe(0);
+  expect(() =>
+    completedReviewZip(restored, {
+      schema: 1,
+      phase: "completed",
+      origin: "legacy",
+      lockedAt: "2026-10-05T12:20:00.000Z",
+    }),
+  ).toThrow("completed, locked");
+  b = annotate(b, b.frames[0].id, {
+    ...b.annotations[0].labels,
+    regionAnswers: [
+      ...b.annotations[0].labels.regionAnswers!,
+      { regionId: "candidate-2", classification: "skipped" },
+    ],
+  });
+  expect(savedFrameCount(b)).toBe(1);
+  expect(firstUnsavedFrame(b)).toBe(-1);
+  expect(b.annotations[0].labels.regionAnswers).toHaveLength(1);
 });
 test("invalid geometry, duplicate regions, wrong image and changed import selection fail closed", () => {
   for (const mutation of [

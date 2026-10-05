@@ -12,6 +12,7 @@ import {
   annotate,
   confirmedTeamColors,
   latestAnnotation,
+  frameAnswerComplete,
   unknownLabels,
   recordedPrediction,
   verificationBundleSchema,
@@ -791,6 +792,7 @@ export function Verify() {
     frame.regionReview.regions.every((r) =>
       labels.regionAnswers?.some((a) => a.regionId === r.id),
     );
+  const savedComplete = !!frame && frameAnswerComplete(frame, saved?.labels);
 
   return (
     <section className="verify-page" aria-label="Verify perception">
@@ -1121,8 +1123,8 @@ export function Verify() {
                 {bundle.frames.map((f, i) => (
                   <button
                     key={f.id}
-                    className={`${latestAnnotation(bundle, f.id) ? "is-saved" : ""} ${i === index ? "is-current" : ""}`}
-                    aria-label={`Frame ${i + 1}, ${latestAnnotation(bundle, f.id) ? "saved" : "not reviewed"}`}
+                    className={`${frameAnswerComplete(f, latestAnnotation(bundle, f.id)?.labels) ? "is-saved" : ""} ${i === index ? "is-current" : ""}`}
+                    aria-label={`Frame ${i + 1}, ${frameAnswerComplete(f, latestAnnotation(bundle, f.id)?.labels) ? "saved" : "not reviewed"}`}
                     aria-current={i === index ? "step" : undefined}
                     disabled={dirty || busy}
                     onClick={() => navigate(i)}
@@ -1277,7 +1279,8 @@ export function Verify() {
                   >
                     {reviewed === bundle.frames.length && !dirty
                       ? "Complete & lock batch"
-                      : reviewed + (saved ? 0 : 1) === bundle.frames.length
+                      : reviewed + (savedComplete ? 0 : 1) ===
+                          bundle.frames.length
                         ? "Save & complete batch"
                         : "Save & next"}
                     <ChevronRight size={15} />
@@ -1313,7 +1316,8 @@ export function Verify() {
                   : dirty
                     ? "Save before changing frames or returning to the queue."
                     : reviewed === bundle.frames.length ||
-                        reviewed + (saved ? 0 : 1) === bundle.frames.length
+                        reviewed + (savedComplete ? 0 : 1) ===
+                          bundle.frames.length
                       ? "Completing this batch locks every saved answer."
                       : "Saved answers can be adjusted until you complete this batch."}
               </p>

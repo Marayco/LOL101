@@ -251,12 +251,12 @@ export const verificationBundleSchema = z
         const ids = a.labels.regionAnswers?.map((r) => r.regionId) ?? [];
         if (
           new Set(ids).size !== ids.length ||
-          ids.length !== f.regionReview.regions.length ||
-          f.regionReview.regions.some((r) => !ids.includes(r.id))
+          ids.some((id) => !f.regionReview!.regions.some((r) => r.id === id))
         )
           ctx.addIssue({
             code: "custom",
-            message: "Answer or explicitly skip each selected region",
+            message:
+              "Regional answer identities must match original candidates",
           });
       } else if (a.labels.regionAnswers?.length) {
         ctx.addIssue({
@@ -301,6 +301,19 @@ export const verificationBundleSchema = z
     }
   });
 export type VerificationBundle = z.infer<typeof verificationBundleSchema>;
+/** Partial recovery histories are valid; only complete answers may lock/export. */
+export function frameAnswerComplete(
+  frame: VerificationBundle["frames"][number],
+  labels?: VerificationLabels,
+) {
+  return (
+    !!labels &&
+    (!frame.regionReview ||
+      frame.regionReview.regions.every((r) =>
+        labels.regionAnswers?.some((a) => a.regionId === r.id),
+      ))
+  );
+}
 /** A carried legacy/default value is not a newly reviewed temporal answer. */
 export function hasReviewedAbilityAnswer(
   revision: z.infer<typeof revisionSchema>,
