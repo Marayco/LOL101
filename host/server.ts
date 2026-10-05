@@ -1,4 +1,5 @@
 import { ReviewCompletionLog } from "./review-completions";
+import { CompletedDatasets } from "./completed-datasets";
 import https from "node:https";
 import { acquireHostLock } from "./lock";
 import { readFileSync, existsSync } from "node:fs";
@@ -41,6 +42,11 @@ export async function createHost(
       reviews,
     );
     const stateFile = join(localRoot, "host", `${mode}-journal.json`);
+    const datasets = new CompletedDatasets(
+      join(reviews.root, "..", "completed-datasets"),
+      reviews,
+      completions,
+    );
     const journal = existsSync(stateFile)
       ? (JSON.parse(readFileSync(stateFile, "utf8")) as Journal)
       : undefined;
@@ -84,6 +90,10 @@ export async function createHost(
           }
           if (req.method === "POST" && path === "/v1/verify/completions") {
             json(res, await completions.record(await body(req)));
+            return;
+          }
+          if (req.method === "POST" && path === "/v1/verify/datasets") {
+            json(res, await datasets.receive(req));
             return;
           }
           const reviewRoute = path.match(

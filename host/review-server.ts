@@ -1,4 +1,5 @@
 import { ReviewCompletionLog } from "./review-completions";
+import { CompletedDatasets } from "./completed-datasets";
 /** Review delivery with existing trust, without constructing a League adapter or engine. */
 import https from "node:https";
 import { readFileSync } from "node:fs";
@@ -64,6 +65,11 @@ export async function createReviewHost(
       },
     },
   };
+  const datasets = new CompletedDatasets(
+    join(reviews.root, "..", "completed-datasets"),
+    reviews,
+    completions,
+  );
   const server = https.createServer(
     {
       cert,
@@ -94,6 +100,10 @@ export async function createReviewHost(
           });
         if (req.method === "POST" && path === "/v1/verify/completions") {
           json(res, await completions.record(await body(req)));
+          return;
+        }
+        if (req.method === "POST" && path === "/v1/verify/datasets") {
+          json(res, await datasets.receive(req));
           return;
         }
         const packet = path.match(/^\/v1\/verify\/reviews\/([a-f0-9]{64})$/);

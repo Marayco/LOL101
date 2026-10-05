@@ -77,11 +77,12 @@ export function remoteCall<T>(
 ): Promise<T> {
   const review =
     method === "GET" && /^\/v1\/verify\/reviews\/[a-f0-9]{64}$/.test(path);
+  const dataset = method === "POST" && path === "/v1/verify/datasets";
   const maxBytes = responseOptions.maxBytes ?? 256000;
   const timeoutMs = responseOptions.timeoutMs ?? 4000;
   if (
-    (maxBytes > 256000 || timeoutMs > 4000 || responseOptions.rawJSON) &&
-    !review
+    (!review && (maxBytes > 256000 || responseOptions.rawJSON)) ||
+    (!review && !dataset && timeoutMs > 4000)
   )
     return Promise.reject(
       new Error("Larger responses are restricted to read-only review packets."),
@@ -165,12 +166,13 @@ export function remoteCall<T>(
       },
     );
     // A slow stream must not keep a review request alive indefinitely.
-    const deadline = review
-      ? setTimeout(
-          () => req.destroy(new Error("Host connection timed out.")),
-          timeoutMs,
-        )
-      : undefined;
+    const deadline =
+      review || dataset
+        ? setTimeout(
+            () => req.destroy(new Error("Host connection timed out.")),
+            timeoutMs,
+          )
+        : undefined;
     deadline?.unref();
     req.on("timeout", () =>
       req.destroy(new Error("Host connection timed out.")),

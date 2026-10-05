@@ -158,14 +158,21 @@
 }
 .verify-history-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 15px;
   padding: 16px 4px;
   border-bottom: 1px solid #303d38;
 }
 .verify-history-row > div:nth-child(2) {
-  flex: 1;
+  flex: 1 1 240px;
   min-width: 0;
+}
+.verify-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
 }
 .verify-history-row > svg {
   color: #839480;

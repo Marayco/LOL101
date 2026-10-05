@@ -37,6 +37,14 @@ import {
 import { reviewInboxSchema } from "../../shared/review-inbox";
 import { receiveInboxReviews } from "../../shared/verification-sync";
 import { completedReviewZip } from "../../shared/verification-zip";
+import {
+  listDatasetSync,
+  queueCompletedDataset,
+  retryDatasetSync,
+  sendDatasetSync,
+  datasetSyncMessage,
+  type DatasetSyncState,
+} from "../../shared/completed-dataset-sync";
 import { VerifyPoints } from "./VerifyPoints";
 import "./Verify.css";
 const key = "101-verification-v1";
@@ -113,6 +121,11 @@ export function Verify() {
     >("checking"),
     [unavailable, setUnavailable] = useState(0),
     [recoveryId, setRecoveryId] = useState("");
+  const [datasets, setDatasets] = useState<Record<string, DatasetSyncState>>(
+      {},
+    ),
+    [syncingDataset, setSyncingDataset] = useState<string>();
+  const datasetSending = useRef(false);
   const busyRef = useRef(false),
     bundleRef = useRef<VerificationBundle | undefined>(undefined),
     comparisonRef = useRef<HTMLDivElement>(null),
@@ -123,7 +136,57 @@ export function Verify() {
   async function refresh() {
     const rows = await listBatches();
     setBatches(rows);
+    await listDatasetSync()
+      .then((entries) =>
+        setDatasets(
+          Object.fromEntries(entries.map((e) => [e.request.reviewId, e])),
+        ),
+      )
+      .catch(() => {});
     return rows;
+  }
+  async function deliverDatasets(signal: AbortSignal, ids?: string[]) {
+    if (datasetSending.current) return;
+    datasetSending.current = true;
+    try {
+      const pending =
+        ids ??
+        (await listDatasetSync())
+          .filter(
+            (e) =>
+              e.phase !== "accepted" &&
+              e.attempts < 5 &&
+              e.nextAt <= Date.now(),
+          )
+          .slice(0, 1)
+          .map((e) => e.request.reviewId);
+      for (const id of pending) {
+        signal.throwIfAborted();
+        setSyncingDataset(id);
+        const state = await sendDatasetSync(id, signal, (e) =>
+          setDatasets((current) => ({ ...current, [id]: e })),
+        );
+        if (state) setDatasets((current) => ({ ...current, [id]: state }));
+      }
+    } finally {
+      datasetSending.current = false;
+      setSyncingDataset(undefined);
+    }
+  }
+  async function syncAnswers(id: string) {
+    if (datasetSending.current || busyRef.current) return;
+    try {
+      await queueCompletedDataset(id);
+      await retryDatasetSync(id);
+      await deliverDatasets(new AbortController().signal, [id]);
+      await refresh();
+    } catch (e) {
+      setNotice(
+        e instanceof Error
+          ? e.message
+          : "Sync could not be queued. Your original answers remain unchanged.",
+      );
+    }
   }
   useEffect(() => {
     if (revealed) {
@@ -302,6 +365,7 @@ export function Verify() {
           if (!active) return;
           setUnavailable(received.unavailable);
           await deliverCompletions(abort.signal);
+          await deliverDatasets(abort.signal);
         }
         if (active) await refresh();
       } catch {
@@ -833,29 +897,56 @@ export function Verify() {
                         submission or Mac acknowledgment is assumed.
                       </p>
                     )}
+                    {b.state.request && (
+                      <p className="verify-log-state" role="status">
+                        {datasetSyncMessage(datasets[b.id])}
+                      </p>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void exportCompletedZip(b.id)}
-                  >
-                    Export completed ZIP
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() =>
-                      void viewCompleted(b.id).catch(() =>
-                        setNotice(
-                          "Saved frames could not be opened. Your backup remains available.",
-                        ),
-                      )
-                    }
-                  >
-                    View saved frames
-                  </button>
+                  <div className="verify-history-actions">
+                    {b.state.request && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={
+                          busy ||
+                          Boolean(syncingDataset) ||
+                          datasets[b.id]?.phase === "accepted"
+                        }
+                        onClick={() => void syncAnswers(b.id)}
+                      >
+                        {datasets[b.id]?.phase === "accepted"
+                          ? "Accepted on Mac"
+                          : syncingDataset === b.id
+                            ? "Sending answers…"
+                            : datasets[b.id]
+                              ? "Retry sync"
+                              : "Sync answers to Mac"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => void exportCompletedZip(b.id)}
+                    >
+                      Export completed ZIP
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() =>
+                        void viewCompleted(b.id).catch(() =>
+                          setNotice(
+                            "Saved frames could not be opened. Your backup remains available.",
+                          ),
+                        )
+                      }
+                    >
+                      View saved frames
+                    </button>
+                  </div>
                   <Lock size={17} aria-label="Completed and locked" />
                 </article>
               ))}
@@ -1239,8 +1330,10 @@ export function Verify() {
         <p>
           Use only to recover or keep a portable copy. Completed batches remain
           locked; backup import cannot change their answers. Answers and source
-          media stay on this computer. The Mac receives a completion log with
-          hashes, not your answers.
+          media stay on this computer. The completion log sends only hashes. Use
+          Sync answers to Mac in completed history to send a separate copy of
+          locked answers, original stills and provenance. Training never starts
+          automatically.
         </p>
         <div className="verify-tools">
           <label>

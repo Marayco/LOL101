@@ -1,13 +1,19 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { ProtocolError } from "../shared/protocol";
-export async function body(req: IncomingMessage) {
-  let text = "";
+export async function body(req: IncomingMessage, maxBytes = 20000) {
+  if (Number(req.headers["content-length"]) > maxBytes)
+    throw new ProtocolError("BODY_TOO_LARGE", "Request is too large.", 413);
+  const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of req) {
-    text += chunk;
-    if (text.length > 20000)
+    const bytes = Buffer.from(chunk);
+    size += bytes.length;
+    if (size > maxBytes)
       throw new ProtocolError("BODY_TOO_LARGE", "Request is too large.", 413);
+    chunks.push(bytes);
   }
+  const text = Buffer.concat(chunks).toString("utf8");
   try {
     return text ? JSON.parse(text) : {};
   } catch {

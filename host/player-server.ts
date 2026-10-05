@@ -1,4 +1,10 @@
 import { ReviewCompletionLog } from "./review-completions";
+import { CompletedDatasets } from "./completed-datasets";
+import {
+  DATASET_BODY_LIMIT,
+  datasetUploadSchema,
+  datasetReceiptSchema,
+} from "../shared/completed-dataset";
 import http from "node:http";
 import type { PlayerLeague } from "./player-league";
 import { readFileSync, existsSync } from "node:fs";
@@ -55,6 +61,11 @@ export async function createPlayerServer(
     .min(1)
     .max(65535)
     .parse(process.env.ONE01_DEMO_UI_PORT ?? 5173);
+  const datasets = new CompletedDatasets(
+    join(reviews.root, "..", "completed-datasets"),
+    reviews,
+    completions,
+  );
   let playerLeague: NonNullable<ConnectionStatus["playerLeague"]> = {
     phase: "idle",
   };
@@ -124,6 +135,7 @@ export async function createPlayerServer(
   };
 
   let pendingMutations = 0;
+  let datasetTransfers = 0;
   let restarting = false;
   let lastConnection: string | undefined;
   let lastSession: string | undefined;
@@ -721,6 +733,53 @@ export async function createPlayerServer(
               ),
             );
             return;
+          }
+          if (req.method === "POST" && path === "/api/verify/datasets") {
+            if (datasetTransfers >= 2)
+              throw new ProtocolError(
+                "REVIEW_DATASET_BUSY",
+                "Another completed review is syncing. Retry safely later.",
+                503,
+              );
+            datasetTransfers++;
+            try {
+              const value = datasetUploadSchema.parse(
+                await body(req, DATASET_BODY_LIMIT),
+              );
+              if (role === "Bot Host") {
+                json(res, await datasets.accept(value));
+                return;
+              }
+              if (!pairing)
+                throw new ProtocolError(
+                  "NOT_PAIRED",
+                  "Connect the Mac Host to sync completed answers.",
+                  409,
+                );
+              const trusted = pairing,
+                generation = pairingGeneration;
+              const accepted = datasetReceiptSchema.parse(
+                await remoteCall(
+                  trusted,
+                  "/v1/verify/datasets",
+                  "POST",
+                  value,
+                  {
+                    timeoutMs: 30000,
+                  },
+                ),
+              );
+              if (pairing !== trusted || pairingGeneration !== generation)
+                throw new ProtocolError(
+                  "PAIRING_CHANGED",
+                  "Connection changed. Retry to check acceptance with the paired Mac.",
+                  409,
+                );
+              json(res, accepted);
+              return;
+            } finally {
+              datasetTransfers--;
+            }
           }
           const reviewRoute = path.match(
             /^\/api\/verify\/reviews\/([a-f0-9]{64})$/,

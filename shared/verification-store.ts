@@ -25,6 +25,7 @@ async function database(): Promise<IDBDatabase> {
     r.onsuccess = () => resolve(r.result);
   });
 }
+export { database as openVerificationDatabase };
 export async function readVerification(id?: string): Promise<unknown> {
   const db = await database();
   try {
