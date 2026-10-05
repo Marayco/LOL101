@@ -18,6 +18,9 @@ import {
 import {
   batchStateSchema,
   annotationDigest,
+  completionRequestSchema,
+  completionReceiptSchema,
+  matchesReceipt,
 } from "../shared/verification-batch";
 import { verificationBundleSchema, verifyMedia } from "../shared/verification";
 import { ProtocolError } from "../shared/protocol";
@@ -150,7 +153,7 @@ export class CompletedDatasets {
       await file.close();
     }
   }
-  private async acceptOne(value: unknown) {
+  private async validate(value: unknown) {
     const upload = datasetUploadSchema.parse(value),
       bytes = Buffer.from(upload.zipBase64, "base64");
     if (
@@ -181,6 +184,16 @@ export class CompletedDatasets {
       if (
         request.packetId !== manifest.completion.packet?.packetId ||
         request.packetSha256 !== manifest.completion.packet.sha256
+      )
+        throw invalid();
+      const packet = (await this.inbox.list()).find(
+        (p) => p.packetId === request.packetId,
+      );
+      if (
+        !packet ||
+        packet.sha256 !== request.packetSha256 ||
+        packet.reviewId !== request.reviewId ||
+        packet.frameCount !== request.frameCount
       )
         throw invalid();
       original = await this.inbox.packet(request.packetId);
@@ -238,6 +251,63 @@ export class CompletedDatasets {
       )
     )
       throw invalid();
+    return { upload, bytes, request, bundle };
+  }
+  /** Local read-only inspection repeats the same archive/source proof. A receipt
+   * without its valid immutable ZIP is never returned as human evidence. */
+  async inspect(name: string) {
+    if (!/^[a-f0-9]{64}\.[a-fA-F0-9-]{36}$/.test(name)) throw invalid();
+    const root = await lstat(this.root);
+    if (!root.isDirectory() || root.isSymbolicLink()) throw invalid();
+    const dir = join(this.root, name);
+    const receipt = datasetReceiptSchema.parse(
+      JSON.parse((await this.read(dir, "receipt.json", 4000)).toString()),
+    );
+    const bytes = await this.read(
+      dir,
+      "completed-review.zip",
+      COMPLETED_ZIP_LIMIT,
+    );
+    if (
+      name !== `${receipt.packetId}.${receipt.reviewerId}` ||
+      bytes.length !== receipt.bytes ||
+      sha(bytes) !== receipt.zipSha256 ||
+      JSON.stringify((await readdir(dir)).sort()) !==
+        JSON.stringify(["completed-review.zip", "receipt.json"])
+    )
+      throw invalid();
+    const proof = await this.validate({
+      schema: 1,
+      zipSha256: receipt.zipSha256,
+      zipBase64: bytes.toString("base64"),
+    });
+    const request = proof.request;
+    if (
+      receipt.completionId !== request.completionId ||
+      receipt.reviewId !== request.reviewId ||
+      receipt.packetId !== request.packetId ||
+      receipt.reviewerId !== request.reviewerId ||
+      receipt.annotationsSha256 !== request.annotationsSha256 ||
+      receipt.frameCount !== request.frameCount ||
+      receipt.annotationCount !== request.annotationCount
+    )
+      throw invalid();
+    const log = JSON.parse(
+      (
+        await this.read(this.completions.root, name + ".json", 20000)
+      ).toString(),
+    );
+    const original = completionRequestSchema.parse(log.request),
+      logged = completionReceiptSchema.parse(log.receipt);
+    if (
+      JSON.stringify(original) !== JSON.stringify(request) ||
+      !matchesReceipt(original, logged)
+    )
+      throw invalid();
+    return { receipt, bundle: proof.bundle };
+  }
+  private async acceptOne(value: unknown) {
+    const { upload, bytes, request } = await this.validate(value);
     // Also checks exact original packet checksum and append-only reviewer completion.
     await this.completions.record(request);
     await mkdir(this.root, { recursive: true, mode: 0o700 });

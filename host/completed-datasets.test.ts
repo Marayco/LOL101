@@ -6,6 +6,7 @@ import {
   rm,
   mkdir,
   symlink,
+  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,15 +31,17 @@ import {
 import { CompletedDatasets } from "./completed-datasets";
 import { ReviewInbox } from "./review-inbox";
 import { ReviewCompletionLog } from "./review-completions";
+import { auditReviewEvidence } from "./review-evidence-audit";
 const digest = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const upload = (zip: Uint8Array) => ({
   schema: 1,
   zipSha256: digest(zip),
   zipBase64: Buffer.from(zip).toString("base64"),
 });
-async function fixture() {
+async function fixture(nested = false) {
   const root = await mkdtemp(join(tmpdir(), "101-dataset-")),
-    inbox = new ReviewInbox(join(root, "inbox"));
+    base = nested ? join(root, "bot", "verification") : root,
+    inbox = new ReviewInbox(join(base, "inbox"));
   const original = verificationBundleSchema.parse(
     JSON.parse(await readFile("tests/fixtures/verification.json", "utf8")),
   );
@@ -110,8 +113,12 @@ async function fixture() {
     lockedAt: request.completedAt,
     request,
   };
-  const completions = new ReviewCompletionLog(join(root, "completions"), inbox),
-    store = new CompletedDatasets(join(root, "datasets"), inbox, completions);
+  const completions = new ReviewCompletionLog(join(base, "completions"), inbox),
+    store = new CompletedDatasets(
+      join(base, nested ? "completed-datasets" : "datasets"),
+      inbox,
+      completions,
+    );
   return {
     root,
     inbox,
@@ -365,6 +372,114 @@ test("an accepted archive cannot be replaced by a symlink or silently repaired a
     await symlink(outside, file);
     await expect(f.store.accept(upload(f.zip))).rejects.toThrow();
     expect(await readFile(outside)).toEqual(Buffer.from(f.zip));
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("read-only inspection never promotes a receipt to labels and distinguishes reused completion IDs by exact reviewer/batch", async () => {
+  const f = await fixture(true);
+  try {
+    await f.completions.record(f.request);
+    const countsOnly = await auditReviewEvidence(f.root);
+    expect(countsOnly.acceptedDatasets).toHaveLength(0);
+    expect(countsOnly.receiptOnly).toHaveLength(1);
+    expect(countsOnly.receiptOnly[0].humanAnswersAvailable).toBe(false);
+    await f.store.accept(upload(f.zip));
+    await f.completions.record({ ...f.request, reviewerId: randomUUID() });
+    const before = new Map<string, string>();
+    async function snapshot(root: string, out: Map<string, string>) {
+      for (const entry of await readdir(root, { withFileTypes: true })) {
+        const file = join(root, entry.name);
+        if (entry.isDirectory()) await snapshot(file, out);
+        else out.set(file, digest(await readFile(file)));
+      }
+    }
+    await snapshot(f.root, before);
+    const report = await auditReviewEvidence(f.root);
+    expect(report.acceptedDatasets).toHaveLength(1);
+    expect(report.receiptOnly).toHaveLength(1);
+    expect(report.invalidDatasets).toHaveLength(0);
+    expect(report.invalidReceipts).toHaveLength(0);
+    expect(report.acceptedDatasets[0].annotationCount).toBe(
+      f.bundle.annotations.length,
+    );
+    expect(
+      report.acceptedDatasets[0].labelScope.partialOrUnspecifiedPointSets,
+    ).toBe(report.acceptedDatasets[0].labelScope.latestPointSets);
+    expect(
+      report.acceptedDatasets[0].labelScope
+        .explicitReviewedTemporalHistoryValues,
+    ).toBeGreaterThan(0);
+    const after = new Map<string, string>();
+    await snapshot(f.root, after);
+    expect(after).toEqual(before);
+    expect(report.trainingStarted).toBe(false);
+    expect(report.filesChanged).toBe(false);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("audit refuses changed archives, missing completion proof and traversal instead of claiming available labels", async () => {
+  const f = await fixture(true);
+  try {
+    await f.store.accept(upload(f.zip));
+    const name = (await readdir(f.store.root))[0];
+    await expect(f.store.inspect("../../outside")).rejects.toThrow();
+    const log = (await readdir(f.completions.root))[0];
+    await rm(join(f.completions.root, log));
+    const missing = await auditReviewEvidence(f.root);
+    expect(missing.acceptedDatasets).toHaveLength(0);
+    expect(missing.invalidDatasets).toEqual([name]);
+    await f.completions.record(f.request);
+    const file = join(f.store.root, name, "completed-review.zip"),
+      fs = await import("node:fs/promises");
+    await fs.writeFile(file, Buffer.from("corrupted archive"));
+    const invalid = await auditReviewEvidence(f.root);
+    expect(invalid.acceptedDatasets).toHaveLength(0);
+    expect(invalid.receiptOnly).toHaveLength(1);
+    expect(invalid.invalidDatasets).toEqual([name]);
+    expect(await readFile(file, "utf8")).toBe("corrupted archive");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("inspection refuses a changed original packet even when stills and provenance match", async () => {
+  const f = await fixture(true);
+  try {
+    await f.store.accept(upload(f.zip));
+    const name = (await readdir(f.store.root))[0];
+    const packetFile = join(f.inbox.root, f.request.packetId + ".json"),
+      metaFile = join(f.inbox.root, f.request.packetId + ".meta.json"),
+      original = JSON.parse(await readFile(packetFile, "utf8")),
+      meta = JSON.parse(await readFile(metaFile, "utf8"));
+    // A source metadata change retains the exact frame/image/clip fields but
+    // breaks the completion's immutable source checksum.
+    original.batch = {
+      id: original.id,
+      title: "changed source title",
+      createdAt: "2026-10-05T00:00:00.000Z",
+    };
+    const changed = Buffer.from(JSON.stringify(original));
+    await writeFile(packetFile, changed);
+    await writeFile(
+      metaFile,
+      JSON.stringify({
+        ...meta,
+        bytes: changed.length,
+        sha256: digest(changed),
+      }),
+    );
+    expect((await f.inbox.packet(f.request.packetId)).frames).toEqual(
+      f.original.frames,
+    );
+    await expect(f.store.inspect(name)).rejects.toThrow();
+    const report = await auditReviewEvidence(f.root);
+    expect(report.acceptedDatasets).toHaveLength(0);
+    expect(report.invalidDatasets).toEqual([name]);
+    expect(report.invalidReceipts).toHaveLength(1);
   } finally {
     await f.cleanup();
   }
