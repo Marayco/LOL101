@@ -46,6 +46,8 @@ import {
   type DatasetSyncState,
 } from "../../shared/completed-dataset-sync";
 import { VerifyPoints } from "./VerifyPoints";
+import { ReviewDeliverySettings } from "./ReviewDeliverySettings";
+import type { ReviewDeliveryStatus } from "../../shared/review-delivery";
 import "./Verify.css";
 const key = "101-verification-v1";
 const equal = (a: unknown, b: unknown) =>
@@ -107,6 +109,27 @@ const historyStatus = (b: BatchSummary) =>
         ? "Pending Mac confirmation"
         : "Completed locally · no server batch";
 export function Verify() {
+  const deliveryBridge = window.desktop101?.reviewDelivery;
+  const [delivery, setDelivery] = useState<ReviewDeliveryStatus>();
+  useEffect(() => {
+    if (!deliveryBridge) return;
+    let active = true,
+      revision = 0;
+    void deliveryBridge
+      .status()
+      .then((s) => {
+        if (active && revision === 0) setDelivery(s);
+      })
+      .catch(() => {});
+    const unsubscribe = deliveryBridge.subscribe((s) => {
+      revision++;
+      if (active) setDelivery(s);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [deliveryBridge]);
   const [batches, setBatches] = useState<BatchSummary[]>([]),
     [bundle, setBundle] = useState<VerificationBundle>(),
     [index, setIndex] = useState(0),
@@ -133,6 +156,31 @@ export function Verify() {
     syncState = useRef({ cursor: 0, verified: new Set<string>() }),
     generation = useRef(0),
     submissionCursor = useRef(0);
+  useEffect(() => {
+    if (!deliveryBridge || !delivery?.enabled || !delivery.enabledSince) return;
+    let active = true;
+    // Recover a final completion interrupted between its durable local lock
+    // and outbox enqueue. The main process enforces the opt-in time boundary.
+    void (async () => {
+      for (const b of batches
+        .filter(
+          (b) =>
+            b.state.request &&
+            b.state.phase === "completed" &&
+            !delivery.batches[b.id] &&
+            Date.parse(b.state.lockedAt!) >= Date.parse(delivery.enabledSince!),
+        )
+        .slice(0, 8)) {
+        if (!active) break;
+        const value = await readVerification(b.id),
+          state = await readBatchState(b.id);
+        if (active) await deliveryBridge.enqueue(value, state);
+      }
+    })().catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [batches, delivery?.enabled, delivery?.enabledSince, deliveryBridge]);
   async function refresh() {
     const rows = await listBatches();
     setBatches(rows);
@@ -510,6 +558,13 @@ export function Verify() {
       put(draftKey(next, frame), null);
       await refresh().catch(() => {});
       if (finish) {
+        if (deliveryBridge) {
+          void readBatchState(next.id)
+            .then((state) => deliveryBridge.enqueue(next, state))
+            .catch(() => {
+              // Completion is already durable. Recovery retries enqueue when this view reopens.
+            });
+        }
         bundleRef.current = undefined;
         setBundle(undefined);
         put(key + "-active-batch", null);
@@ -763,6 +818,9 @@ export function Verify() {
           </span>
         </div>
       </div>
+      {deliveryBridge && delivery && (
+        <ReviewDeliverySettings bridge={deliveryBridge} status={delivery} />
+      )}
       {connection !== "connected" && connection !== "checking" && (
         <p className="verify-offline">
           {connection === "unpaired"
@@ -902,8 +960,40 @@ export function Verify() {
                         {datasetSyncMessage(datasets[b.id])}
                       </p>
                     )}
+                    {delivery?.batches[b.id] && (
+                      <p className="verify-log-state" role="status">
+                        Discord ZIP ·{" "}
+                        {delivery.batches[b.id] === "delivered"
+                          ? "Delivered"
+                          : delivery.batches[b.id] === "uncertain"
+                            ? "Uncertain · check Discord before retrying"
+                            : delivery.batches[b.id]}
+                      </p>
+                    )}
                   </div>
                   <div className="verify-history-actions">
+                    {deliveryBridge &&
+                      delivery &&
+                      ["failed", "uncertain"].includes(
+                        delivery.batches[b.id],
+                      ) && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy || !delivery.enabled}
+                          onClick={() =>
+                            void deliveryBridge
+                              .retry(delivery.batchKeys[b.id])
+                              .catch(() =>
+                                setNotice(
+                                  "ZIP retry could not be saved. Original answers remain available.",
+                                ),
+                              )
+                          }
+                        >
+                          Confirm retry Discord ZIP
+                        </button>
+                      )}
                     {b.state.request && (
                       <button
                         type="button"
