@@ -998,13 +998,16 @@ test.describe("review image zoom", () => {
     await image.scrollIntoViewIfNeeded();
     await place(0.5, 0.5);
     await expect(page.locator(".verify-point")).toHaveCount(1);
-    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
-    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+    const start = (await image.boundingBox())!;
+    await page.mouse.move(
+      start.x + start.width / 2,
+      start.y + start.height / 2,
+    );
+    await page.mouse.wheel(0, -810.93);
     await expect(page.locator(".verify-zoom-controls")).toContainText("225%");
     await place(0.6, 0.55);
     await expect(page.locator(".verify-point")).toHaveCount(2);
     const viewport = page.locator(".verify-image-viewport");
-    await page.getByRole("button", { name: "Pan image", exact: true }).click();
     await viewport.scrollIntoViewIfNeeded();
     const r = (await viewport.boundingBox())!,
       before = await viewport.evaluate((e) => e.scrollLeft);
@@ -1039,7 +1042,10 @@ test.describe("review image zoom", () => {
       ).toBeCloseTo(y, 2);
     }
     await page.getByRole("button", { name: "Fit image", exact: true }).click();
-    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+    const fit = (await image.boundingBox())!;
+    await page.mouse.move(fit.x + fit.width / 2, fit.y + fit.height / 2);
+    await page.mouse.wheel(0, -400);
+    await expect(page.locator(".verify-zoom-controls")).toContainText("149%");
     await page.locator(".verify-point-list>summary").click();
     await page
       .getByRole("button", {

@@ -5,7 +5,7 @@ import { verificationBundleSchema } from "../shared/verification";
 test.use({ deviceScaleFactor: 2 });
 test("neutral regional review survives draft reload, zoom, explicit skip, lock and backup", async ({
   page,
-}) => {
+}, testInfo) => {
   const source = verificationBundleSchema.parse(
     JSON.parse(await readFile("tests/fixtures/verification.json", "utf8")),
   );
@@ -76,6 +76,46 @@ test("neutral regional review survives draft reload, zoom, explicit skip, lock a
     exact: true,
   });
   await expect(save).toBeDisabled();
+  const buttons = page
+    .getByRole("group", { name: "Region 1", exact: true })
+    .getByRole("button");
+  async function contrast() {
+    const ratios = await buttons.evaluateAll((nodes) => {
+      const luminance = (color: string) => {
+        const channels = color
+          .match(/[\d.]+/g)!
+          .slice(0, 3)
+          .map(Number)
+          .map((v) => {
+            const c = v / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+        return (
+          channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
+        );
+      };
+      return nodes.map((node) => {
+        const css = getComputedStyle(node),
+          a = luminance(css.color),
+          b = luminance(css.backgroundColor);
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      });
+    });
+    expect(ratios).toHaveLength(5);
+    for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
+  }
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await contrast();
+    await buttons.first().hover();
+    await contrast();
+    await page
+      .locator(".verify-region-answers")
+      .first()
+      .screenshot({
+        path: testInfo.outputPath(`regional-options-${colorScheme}.png`),
+      });
+  }
   const box = page.locator('[data-region-id="candidate-1"] rect'),
     image = page.locator(".verify-point-image img");
   async function aligned() {
@@ -87,13 +127,63 @@ test("neutral regional review survives draft reload, zoom, explicit skip, lock a
     expect(Math.abs(b.width - i.width * 0.1)).toBeLessThan(2.1);
   }
   await aligned();
-  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  const viewport = page.locator(".verify-image-viewport");
+  await viewport.scrollIntoViewIfNeeded();
+  const r = (await image.boundingBox())!,
+    cursor = { x: r.x + r.width * 0.65, y: r.y + r.height * 0.65 };
+  const pageBefore = await page.evaluate(() => window.scrollY);
+  await page.mouse.move(cursor.x, cursor.y);
+  await page.mouse.wheel(0, -700);
+  await expect(page.locator(".verify-zoom-controls")).toContainText("201%");
+  const zoomed = (await image.boundingBox())!;
+  expect(Math.abs(zoomed.x + zoomed.width * 0.65 - cursor.x)).toBeLessThan(1.1);
+  expect(Math.abs(zoomed.y + zoomed.height * 0.65 - cursor.y)).toBeLessThan(
+    1.1,
+  );
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageBefore);
+  const prior = await viewport.evaluate((e) => e.scrollLeft);
+  await page.mouse.down();
+  await page.mouse.move(cursor.x - 50, cursor.y - 30, { steps: 5 });
+  await page.mouse.up();
+  expect(await viewport.evaluate((e) => e.scrollLeft)).toBeGreaterThan(prior);
+  await expect(
+    page.getByRole("button", { name: "Zoom in", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Pan image", exact: true }),
+  ).toHaveCount(0);
   await aligned();
   await page.getByRole("button", { name: "Fit image", exact: true }).click();
   await page
     .getByRole("group", { name: "Region 1", exact: true })
     .getByRole("button", { name: "Obscured / multiple / unsure", exact: true })
     .click();
+  await contrast();
+  await buttons.nth(3).hover();
+  await contrast();
+  await buttons.nth(3).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(buttons.nth(3)).toBeFocused();
+  await expect(buttons.nth(3)).toHaveCSS("outline-style", "solid");
+  await page
+    .locator(".verify-region-answers")
+    .first()
+    .screenshot({ path: testInfo.outputPath("regional-options-selected.png") });
+  await page
+    .locator(".verify-region-answers")
+    .first()
+    .evaluate(
+      (e) => ((e.closest("fieldset") as HTMLFieldSetElement).disabled = true),
+    );
+  await expect(buttons.first()).toBeDisabled();
+  await contrast();
+  await page
+    .locator(".verify-region-answers")
+    .first()
+    .evaluate(
+      (e) => ((e.closest("fieldset") as HTMLFieldSetElement).disabled = false),
+    );
   await expect(save).toBeDisabled();
   await page
     .locator(".verify-recovery")

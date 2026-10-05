@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { imagePoint } from "../../shared/verification-geometry";
 import type {
   Localization,
@@ -29,8 +29,12 @@ export function VerifyPoints({
   const image = useRef<HTMLImageElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState(false);
-  const scroll = useRef<{ left: number; top: number } | undefined>(undefined);
+  const zoomValue = useRef(1);
+  const scroll = useRef<
+    | { x: number; y: number; clientX: number; clientY: number }
+    | "fit"
+    | undefined
+  >(undefined);
   const drag = useRef<
     | {
         id: number;
@@ -45,34 +49,75 @@ export function VerifyPoints({
   >(undefined);
   const suppressClick = useRef(false);
   useLayoutEffect(() => {
-    if (scroll.current && viewport.current) {
-      viewport.current.scrollLeft = scroll.current.left;
-      viewport.current.scrollTop = scroll.current.top;
+    if (scroll.current && viewport.current && image.current) {
+      const v = viewport.current,
+        pending = scroll.current;
+      if (pending === "fit") {
+        v.scrollLeft = 0;
+        v.scrollTop = 0;
+      } else {
+        const rect = image.current.getBoundingClientRect();
+        v.scrollLeft += rect.left + pending.x * rect.width - pending.clientX;
+        v.scrollTop += rect.top + pending.y * rect.height - pending.clientY;
+      }
       scroll.current = undefined;
     }
   }, [zoom]);
-  function magnify(next: number) {
-    next = Math.max(1, Math.min(4, next));
-    const v = viewport.current;
-    if (v)
-      scroll.current =
-        next === 1
-          ? { left: 0, top: 0 }
-          : {
-              left:
-                ((v.scrollLeft + v.clientWidth / 2) * next) / zoom -
-                v.clientWidth / 2,
-              top:
-                ((v.scrollTop + v.clientHeight / 2) * next) / zoom -
-                v.clientHeight / 2,
-            };
-    if (next === 1) setPan(false);
-    setZoom(next);
+  function fit() {
+    if (viewport.current) {
+      viewport.current.scrollLeft = 0;
+      viewport.current.scrollTop = 0;
+    }
+    scroll.current = "fit";
+    zoomValue.current = 1;
+    setZoom(1);
   }
   const [dimensions, setDimensions] = useState<{
     width: number;
     height: number;
   }>();
+  useEffect(() => {
+    const v = viewport.current;
+    if (!v || !dimensions) return;
+    function wheel(e: WheelEvent) {
+      const rect = image.current?.getBoundingClientRect();
+      if (!rect || !rect.width || !rect.height || !Number.isFinite(e.deltaY))
+        return;
+      if (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      )
+        return;
+      e.preventDefault();
+      const delta =
+        e.deltaY *
+        (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? v!.clientHeight : 1);
+      const next = Math.max(
+        1,
+        Math.min(4, zoomValue.current * Math.exp(-delta * 0.002)),
+      );
+      if (next === zoomValue.current) return;
+      zoomValue.current = next;
+      drag.current = undefined;
+      suppressClick.current = true;
+      scroll.current =
+        next === 1
+          ? "fit"
+          : {
+              x: (e.clientX - rect.left) / rect.width,
+              y: (e.clientY - rect.top) / rect.height,
+              clientX: e.clientX,
+              clientY: e.clientY,
+            };
+      setZoom(next);
+    }
+    // React wheel handlers are passive; this listener keeps image zoom from
+    // also scrolling the page and handles mouse wheels/trackpads alike.
+    v.addEventListener("wheel", wheel, { passive: false });
+    return () => v.removeEventListener("wheel", wheel);
+  }, [dimensions]);
   const [target, setTarget] = useState<Point["target"]>("garen");
   const [anchor, setAnchor] = useState<Point["anchor"]>("body_center");
   const [marking, setMarking] = useState(false);
@@ -132,33 +177,12 @@ export function VerifyPoints({
         role="group"
         aria-label="Image zoom"
       >
-        <button
-          type="button"
-          onClick={() => magnify(zoom / 1.5)}
-          disabled={zoom <= 1}
-        >
-          Zoom out
-        </button>
+        <span>Scroll to zoom · Drag to pan</span>
         <span role="status" aria-live="polite">
           {Math.round(zoom * 100)}%
         </span>
-        <button
-          type="button"
-          onClick={() => magnify(zoom * 1.5)}
-          disabled={zoom >= 4 || !dimensions}
-        >
-          Zoom in
-        </button>
-        <button type="button" onClick={() => magnify(1)}>
+        <button type="button" onClick={fit}>
           Fit image
-        </button>
-        <button
-          type="button"
-          aria-pressed={pan}
-          disabled={zoom === 1}
-          onClick={() => setPan(!pan)}
-        >
-          Pan image
         </button>
       </div>
       <div
@@ -189,7 +213,7 @@ export function VerifyPoints({
             y: e.clientY,
             left: v.scrollLeft,
             top: v.scrollTop,
-            pan: zoom > 1 && (pan || !marking || disabled),
+            pan: zoom > 1,
             moved: false,
           };
           suppressClick.current = false;
@@ -209,7 +233,7 @@ export function VerifyPoints({
         onPointerUp={(e) => {
           const d = drag.current;
           if (!d || d.id !== e.pointerId) return;
-          suppressClick.current = d.pan || d.moved;
+          suppressClick.current = d.moved;
           drag.current = undefined;
           e.currentTarget.releasePointerCapture(e.pointerId);
           if (!suppressClick.current) place(e.clientX, e.clientY);
@@ -223,8 +247,7 @@ export function VerifyPoints({
             ? {
                 maxWidth: `min(100%, ${(56 * dimensions.width) / dimensions.height}vh)`,
                 aspectRatio: `${dimensions.width} / ${dimensions.height}`,
-                touchAction:
-                  zoom > 1 && (pan || !marking || disabled) ? "none" : "auto",
+                touchAction: "none",
               }
             : undefined
         }
@@ -243,7 +266,7 @@ export function VerifyPoints({
             draggable={false}
             style={{
               cursor:
-                zoom > 1 && (pan || !marking || disabled)
+                zoom > 1
                   ? "grab"
                   : marking && !disabled
                     ? "crosshair"
@@ -301,7 +324,6 @@ export function VerifyPoints({
                 setTarget(p.target);
                 setAnchor(p.anchor);
                 setMarking(true);
-                setPan(false);
               }}
             >
               <span className="verify-point-tooltip">
@@ -334,7 +356,6 @@ export function VerifyPoints({
                       setAnchor("body_center");
                     setSelected(undefined);
                     setMarking(true);
-                    setPan(false);
                     setShowMarks(true);
                   }}
                 >
@@ -462,7 +483,6 @@ export function VerifyPoints({
                       setTarget(p.target);
                       setAnchor(p.anchor);
                       setMarking(true);
-                      setPan(false);
                       setShowMarks(true);
                     }}
                   >
