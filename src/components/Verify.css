@@ -687,3 +687,62 @@
 .verify-point-controls .verify-point-hint {
   margin: 8px 0 4px;
 }
+.verify-point-image .verify-point {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  margin: 0;
+  display: grid;
+  place-items: center;
+}
+.verify-point-image .verify-point::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid #b69aff;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 0 1px 1px #101620;
+}
+.verify-point-image .ally_minion::before {
+  border-color: #70b6ff;
+}
+.verify-point-image .enemy_minion::before {
+  border-color: #ff8070;
+}
+.verify-point-image .selected {
+  outline: none;
+}
+.verify-point-image .selected::before,
+.verify-point-image .verify-point:focus-visible::before {
+  outline: 1px solid #fde047;
+  outline-offset: 2px;
+}
+.verify-point-image .verify-point[hidden] {
+  display: none;
+}
+.verify-point-tooltip {
+  display: none;
+  position: absolute;
+  left: 16px;
+  top: -14px;
+  white-space: nowrap;
+  background: #101620;
+  color: #e6ebdf;
+  border-radius: 4px;
+  padding: 3px 5px;
+  font-size: 10px;
+  pointer-events: none;
+  z-index: 2;
+}
+.verify-point:hover .verify-point-tooltip,
+.verify-point:focus-visible .verify-point-tooltip {
+  display: block;
+}
+.verify-anchor-choice {
+  font-size: 12px;
+}

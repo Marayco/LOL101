@@ -16,6 +16,7 @@ export const localizationSchema = z
   .object({
     schema: z.literal(1),
     coordinateSpace: z.literal("normalized_original_image"),
+    coverage: z.literal("partial").optional(),
     width: z.number().int().min(1).max(4096),
     height: z.number().int().min(1).max(2160),
     points: z
@@ -274,11 +275,13 @@ const recordedPredictionSchema = z.object({
   reason: z.string().max(500).optional(),
   minions: z
     .object({
-      ally: z.number().int().min(0).max(1000).optional(),
-      enemy: z.number().int().min(0).max(1000).optional(),
-      unassigned: z.number().int().min(0).max(1000).optional(),
+      ally: z.number().int().min(0).max(1000).nullable().optional(),
+      enemy: z.number().int().min(0).max(1000).nullable().optional(),
+      unassigned: z.number().int().min(0).max(1000).nullable().optional(),
     })
     .optional(),
+  observationMethod: z.literal("capture_time_bar_detector").optional(),
+  detectionScope: z.literal("masked_gameplay_region").optional(),
   garen: z.enum(["visible", "absent", "unknown", "ambiguous"]).optional(),
   abilities: z
     .object({

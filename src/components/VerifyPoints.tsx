@@ -34,6 +34,7 @@ export function VerifyPoints({
   const [target, setTarget] = useState<Point["target"]>("garen");
   const [anchor, setAnchor] = useState<Point["anchor"]>("body_center");
   const [marking, setMarking] = useState(false);
+  const [showMarks, setShowMarks] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [undo, setUndo] = useState<(Localization | undefined)[]>([]);
   const [notice, setNotice] = useState("");
@@ -74,6 +75,7 @@ export function VerifyPoints({
     change({
       schema: 1,
       coordinateSpace: "normalized_original_image",
+      coverage: "partial",
       ...dimensions,
       points: old
         ? points.map((p) => (p.id === old.id ? point : p))
@@ -113,20 +115,24 @@ export function VerifyPoints({
             className={`verify-point ${p.target} ${selected === p.id ? "selected" : ""}`}
             style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }}
             disabled={disabled}
+            hidden={!showMarks}
+            title={`${targets[p.target]} · ${anchors[p.anchor]} · mark ${i + 1}`}
             aria-label={`Select mark ${i + 1}: ${targets[p.target]}, ${anchors[p.anchor]}`}
             onClick={() => {
               setSelected(p.id);
+              setTarget(p.target);
+              setAnchor(p.anchor);
               setMarking(true);
             }}
           >
-            {i + 1}
+            <span className="verify-point-tooltip">
+              {targets[p.target]} · {i + 1}
+            </span>
           </button>
         ))}
       </div>
       <details className="verify-point-controls">
-        <summary>
-          Mark object locations (optional) · {points.length} marks
-        </summary>
+        <summary>Optional location examples · {points.length} marks</summary>
         <div className="verify-point-toolbar">
           <div
             className="verify-point-modes"
@@ -143,33 +149,51 @@ export function VerifyPoints({
                 disabled={disabled || !dimensions}
                 onClick={() => {
                   setTarget(id as Point["target"]);
+                  if (id !== "garen" && anchor === "nameplate_center")
+                    setAnchor("body_center");
                   setSelected(undefined);
                   setMarking(true);
+                  setShowMarks(true);
+                  setShowMarks(true);
                 }}
               >
                 {id === "garen"
                   ? "Garen"
                   : id === "ally_minion"
-                    ? "Friendly"
-                    : "Enemy"}
+                    ? "Friendly minion"
+                    : "Enemy minion"}
               </button>
             ))}
           </div>
-          <label>
-            Anchor{" "}
-            <select
-              aria-label="Anchor"
-              disabled={disabled || !!selected}
-              value={anchor}
-              onChange={(e) => setAnchor(e.target.value as Point["anchor"])}
-            >
-              {Object.entries(anchors).map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <details className="verify-anchor-choice">
+            <summary>Anchor: {anchors[anchor]}</summary>
+            <label>
+              Alternate anchor{" "}
+              <select
+                aria-label="Anchor"
+                disabled={disabled || !!selected}
+                value={anchor}
+                onChange={(e) => setAnchor(e.target.value as Point["anchor"])}
+              >
+                {selected &&
+                  target !== "garen" &&
+                  anchor === "nameplate_center" && (
+                    <option value="nameplate_center" disabled>
+                      Legacy nameplate (saved)
+                    </option>
+                  )}
+                {Object.entries(anchors)
+                  .filter(
+                    ([id]) => target === "garen" || id !== "nameplate_center",
+                  )
+                  .map(([id, label]) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </details>
           <button
             type="button"
             disabled={disabled || !undo.length}
@@ -181,6 +205,21 @@ export function VerifyPoints({
           >
             Undo mark edit
           </button>
+          {points.length > 0 && (
+            <button
+              type="button"
+              aria-pressed={showMarks}
+              onClick={() => {
+                setShowMarks(!showMarks);
+                if (showMarks) {
+                  setMarking(false);
+                  setSelected(undefined);
+                }
+              }}
+            >
+              {showMarks ? "Hide marks" : `Show ${points.length} marks`}
+            </button>
+          )}
           {marking && (
             <button
               type="button"
@@ -195,11 +234,12 @@ export function VerifyPoints({
         </div>
         <p className="verify-point-hint">
           {selected
-            ? "Move the selected mark by clicking its new location."
+            ? `Move ${targets[target]} · ${anchors[anchor]} by clicking its new location.`
             : marking
               ? `Click the center of the ${anchor === "body_center" ? "visible body" : anchor === "health_bar_center" ? "health bar" : "nameplate text"}.`
-              : "Choose Garen, Friendly or Enemy to start marking."}{" "}
-          Counts and visibility answers stay separate.
+              : "Choose an object to mark a few useful examples."}{" "}
+          Skip detailed marks when they aren’t useful; unmarked objects are not
+          absent. If the body is hidden, choose a health-bar anchor or skip.
         </p>
         {selected && (
           <>
@@ -237,7 +277,10 @@ export function VerifyPoints({
                   disabled={disabled}
                   onClick={() => {
                     setSelected(p.id);
+                    setTarget(p.target);
+                    setAnchor(p.anchor);
                     setMarking(true);
+                    setShowMarks(true);
                   }}
                 >
                   Edit mark {i + 1}: {targets[p.target]} · {anchors[p.anchor]}

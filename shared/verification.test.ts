@@ -329,3 +329,25 @@ it("point labels roundtrip exact dimensions and provenance without changing coun
   labels.localization.points[0].x = 1.1;
   expect(() => annotate(initial, "sample", labels)).toThrow();
 });
+it("exact capture observations keep unknown counts distinct from zero and absent fields", () => {
+  const b = sample(),
+    f = b.frames[0];
+  f.predictions = {
+    original: {
+      kind: "original_recorded_prediction",
+      session: f.provenance.session,
+      frameId: f.provenance.frameId,
+      captureMonotonic: f.provenance.captureMonotonic,
+      imageSha256: f.provenance.imageSha256,
+      sourceFile: "verify-observation-00.json",
+      sourceSha256: "a".repeat(64),
+      minions: { ally: null, enemy: 0 },
+      garen: "unknown",
+      observationMethod: "capture_time_bar_detector",
+      detectionScope: "masked_gameplay_region",
+    },
+  };
+  expect(recordedPrediction(f)?.minions).toEqual({ ally: null, enemy: 0 });
+  (f.predictions.original as any).captureMonotonic += 0.001;
+  expect(recordedPrediction(f)).toBeUndefined();
+});

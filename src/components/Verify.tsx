@@ -131,14 +131,14 @@ export function Verify() {
       comparisonRef.current?.scrollIntoView({ block: "nearest" });
     }
   }, [revealed]);
-  function selectFrame(b: VerificationBundle, i: number) {
+  function selectFrame(b: VerificationBundle, i: number, readOnly = false) {
     answered.current = [];
     const f = b.frames[i],
       saved = latestAnnotation(b, f.id);
     let value = saved?.labels ?? newFrameLabels(),
       recovered = false;
     const raw = get(draftKey(b, f));
-    if (raw)
+    if (raw && !readOnly)
       try {
         const d = JSON.parse(raw),
           parsed = verificationLabelsSchema.parse(d.labels);
@@ -167,7 +167,7 @@ export function Verify() {
     setLabels(value);
     setDirty(recovered);
     setDraftBackedUp(recovered);
-    setRevealed(undefined);
+    setRevealed(readOnly ? f.id : undefined);
     put(cursorKey(b.id), String(i));
     if (recovered)
       setNotice("Unsaved answers restored. Save them to continue.");
@@ -490,7 +490,7 @@ export function Verify() {
       i >= bundle.frames.length
     )
       return;
-    selectFrame(bundle, i);
+    selectFrame(bundle, i, current?.state.phase === "completed");
     setNotice("");
   }
   function showQueue() {
@@ -500,6 +500,18 @@ export function Verify() {
     put(key + "-active-batch", null);
     setNotice("");
     void refresh();
+  }
+  async function viewCompleted(id: string) {
+    if (busyRef.current || dirty) return;
+    const value = await verifyMedia(
+      verificationBundleSchema.parse(await readVerification(id)),
+    );
+    const state = await readBatchState(id);
+    if (state?.phase !== "completed") return;
+    bundleRef.current = value;
+    setBundle(value);
+    selectFrame(value, 0, true);
+    setNotice("Completed batch · read only. Its saved answers remain locked.");
   }
   async function exportCompletedZip(id: string) {
     if (busyRef.current) return;
@@ -630,6 +642,12 @@ export function Verify() {
     </label>
   );
   const prediction = frame && recordedPrediction(frame);
+  const comparisonAvailable =
+    !!prediction &&
+    (Object.values(prediction.minions ?? {}).some(
+      (n) => typeof n === "number",
+    ) ||
+      ["visible", "absent"].includes(prediction.garen ?? ""));
   // 0.1.61 retained readiness/reason alongside the exact frame, but no count record.
   // Show those raw observations without promoting unbound legacy counts to predictions.
   const observation =
@@ -824,6 +842,20 @@ export function Verify() {
                   >
                     Export completed ZIP
                   </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void viewCompleted(b.id).catch(() =>
+                        setNotice(
+                          "Saved frames could not be opened. Your backup remains available.",
+                        ),
+                      )
+                    }
+                  >
+                    View saved frames
+                  </button>
                   <Lock size={17} aria-label="Completed and locked" />
                 </article>
               ))}
@@ -851,7 +883,9 @@ export function Verify() {
               </strong>
               <span className="verify-batch-id">{bundle.id}</span>
             </div>
-            <span className="verify-badge is-in_progress">
+            <span
+              className={`verify-badge ${current?.state.phase === "completed" ? "is-completed" : "is-in_progress"}`}
+            >
               {reviewed} saved · {bundle.frames.length - reviewed} remaining
             </span>
           </div>
@@ -919,7 +953,11 @@ export function Verify() {
           <div className="verify-layout">
             <div className="verify-evidence">
               <div className="verify-image-heading">
-                <strong>Label THIS image</strong>
+                <strong>
+                  {current?.state.phase === "completed"
+                    ? "Saved image · read only"
+                    : "Label THIS image"}
+                </strong>
                 <span>
                   Game time {frame.provenance.gameTime.toFixed(2)}s · source
                   frame {frame.provenance.frameId}
@@ -953,7 +991,10 @@ export function Verify() {
                       ? `Saved · revision ${saved.revision}`
                       : "Not reviewed yet"}
               </div>
-              <fieldset className="verify-form" disabled={busy}>
+              <fieldset
+                className="verify-form"
+                disabled={busy || current?.state.phase === "completed"}
+              >
                 <legend>Visible minions in this image</legend>
                 <p>
                   {colors
@@ -980,46 +1021,6 @@ export function Verify() {
                   </summary>
                   {countControl("unassigned", "Team unclear minions")}
                 </details>
-                {!colors && (
-                  <details>
-                    <summary>Bar colors (optional)</summary>
-                    <p>These are color notes, separate from the teams above.</p>
-                    {(["ally", "enemy", "unassigned"] as const).map((team) => (
-                      <label key={team}>
-                        {team === "ally"
-                          ? "Friendly"
-                          : team === "enemy"
-                            ? "Enemy"
-                            : "Team unclear"}{" "}
-                        bar color
-                        <select
-                          aria-label={`${team} display color`}
-                          value={labels.minions[team].color}
-                          onChange={(e) =>
-                            edit({
-                              minions: {
-                                ...labels.minions,
-                                [team]: {
-                                  ...labels.minions[team],
-                                  color: e.target
-                                    .value as VerificationLabels["minions"][Team]["color"],
-                                },
-                              },
-                            })
-                          }
-                        >
-                          {["unknown", "blue", "red", "mixed", "other"].map(
-                            (v) => (
-                              <option key={v} value={v}>
-                                {v === "unknown" ? "Not noted" : v}
-                              </option>
-                            ),
-                          )}
-                        </select>
-                      </label>
-                    ))}
-                  </details>
-                )}
                 <label>
                   Is Garen visible in this image?
                   <select
@@ -1053,58 +1054,60 @@ export function Verify() {
                   </label>
                 </details>
               </fieldset>
-              <div className="verify-actions">
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() =>
-                    void save(
-                      reviewed === bundle.frames.length && !dirty
-                        ? "finish"
-                        : "next",
-                    )
-                  }
-                >
-                  {reviewed === bundle.frames.length && !dirty
-                    ? "Complete & lock batch"
-                    : reviewed + (saved ? 0 : 1) === bundle.frames.length
-                      ? "Save & complete batch"
-                      : "Save & next"}
-                  <ChevronRight size={15} />
-                </button>
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  title="Save this answer before seeing the original bot record"
-                  onClick={() => void save("compare")}
-                >
-                  {prediction?.minions || prediction?.garen
-                    ? "Save & compare"
-                    : "Save"}
-                </button>
-                {dirty && (
+              {current?.state.phase !== "completed" && (
+                <div className="verify-actions">
                   <button
-                    className="verify-discard"
+                    className="primary"
                     disabled={busy}
-                    onClick={() => {
-                      put(draftKey(bundle, frame), null);
-                      selectFrame(bundle, index);
-                      setNotice(
-                        "Unsaved edits discarded. Saved answers are unchanged.",
-                      );
-                    }}
+                    onClick={() =>
+                      void save(
+                        reviewed === bundle.frames.length && !dirty
+                          ? "finish"
+                          : "next",
+                      )
+                    }
                   >
-                    Discard changes
+                    {reviewed === bundle.frames.length && !dirty
+                      ? "Complete & lock batch"
+                      : reviewed + (saved ? 0 : 1) === bundle.frames.length
+                        ? "Save & complete batch"
+                        : "Save & next"}
+                    <ChevronRight size={15} />
                   </button>
-                )}
-              </div>
+                  <button
+                    className="secondary"
+                    disabled={busy}
+                    title="Save this answer before seeing the original bot record"
+                    onClick={() => void save("compare")}
+                  >
+                    {comparisonAvailable ? "Save & compare" : "Save"}
+                  </button>
+                  {dirty && (
+                    <button
+                      className="verify-discard"
+                      disabled={busy}
+                      onClick={() => {
+                        put(draftKey(bundle, frame), null);
+                        selectFrame(bundle, index);
+                        setNotice(
+                          "Unsaved edits discarded. Saved answers are unchanged.",
+                        );
+                      }}
+                    >
+                      Discard changes
+                    </button>
+                  )}
+                </div>
+              )}
               <p className="verify-save-help">
-                {dirty
-                  ? "Save before changing frames or returning to the queue."
-                  : reviewed === bundle.frames.length ||
-                      reviewed + (saved ? 0 : 1) === bundle.frames.length
-                    ? "Completing this batch locks every saved answer."
-                    : "Saved answers can be adjusted until you complete this batch."}
+                {current?.state.phase === "completed"
+                  ? "Completed answers are read only. Use All batches to return."
+                  : dirty
+                    ? "Save before changing frames or returning to the queue."
+                    : reviewed === bundle.frames.length ||
+                        reviewed + (saved ? 0 : 1) === bundle.frames.length
+                      ? "Completing this batch locks every saved answer."
+                      : "Saved answers can be adjusted until you complete this batch."}
               </p>
               {revealed === frame.id && !dirty && saved && (
                 <div
@@ -1118,6 +1121,12 @@ export function Verify() {
                     Your answers are saved. Differences are not a grade; the bot
                     can be wrong.
                   </p>
+                  {prediction?.detectionScope && (
+                    <p>
+                      Original detector scanned the gameplay region; these are
+                      model observations, not ground truth.
+                    </p>
+                  )}
                   {observation && (
                     <p>
                       Recorded perception status:{" "}
@@ -1153,9 +1162,13 @@ export function Verify() {
                                     : "Team unclear"}
                               </th>
                               <td>{humanCount(team)}</td>
-                              <td>{bot ?? "Not recorded"}</td>
                               <td>
-                                {bot === undefined
+                                {bot === null
+                                  ? "Can't tell (bot)"
+                                  : (bot ?? "Not recorded")}
+                              </td>
+                              <td>
+                                {bot == null
                                   ? "—"
                                   : human.certainty !== "counted"
                                     ? "Can't compare"

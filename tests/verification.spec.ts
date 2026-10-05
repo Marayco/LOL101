@@ -712,6 +712,9 @@ test("guided points persist through draft/reload/save/export and stay separate f
     .evaluate((e: HTMLDetailsElement) => (e.open = true));
   await page.getByRole("button", { name: "Mark Garen", exact: true }).click();
   await page
+    .locator(".verify-anchor-choice")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
+  await page
     .getByLabel("Anchor", { exact: true })
     .selectOption("nameplate_center");
   await page.getByRole("button", { name: "Mark Garen", exact: true }).click();
@@ -743,6 +746,9 @@ test("guided points persist through draft/reload/save/export and stay separate f
   await page
     .getByRole("button", { name: "Mark Friendly minion", exact: true })
     .click();
+  await page
+    .locator(".verify-anchor-choice")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
   await page.getByLabel("Anchor", { exact: true }).selectOption("body_center");
   await image.click({
     position: {
@@ -892,4 +898,83 @@ test("completed ZIP downloads only after the atomic lock without altering saved 
     (await exported(page, "zip-local")).annotations[0].labels.minions.enemy
       .value,
   ).toBe(2);
+});
+
+test("optional sparse points hide without changing saved anchors, and minions have no nameplate choice", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(
+    page.getByText("Bar colors (optional)", { exact: true }),
+  ).toHaveCount(0);
+  await page
+    .locator(".verify-point-controls")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
+  await page
+    .getByRole("button", { name: "Mark Friendly minion", exact: true })
+    .click();
+  await page
+    .locator(".verify-anchor-choice")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
+  await expect(
+    page
+      .getByLabel("Anchor", { exact: true })
+      .locator("option[value=nameplate_center]"),
+  ).toHaveCount(0);
+  await page
+    .getByLabel("Anchor", { exact: true })
+    .selectOption("health_bar_center");
+  const image = page.locator(".verify-point-image img"),
+    box = (await image.boundingBox())!;
+  await image.click({ position: { x: box.width * 0.4, y: box.height * 0.4 } });
+  await expect(page.locator(".verify-point")).toBeVisible();
+  await page.getByRole("button", { name: "Hide marks", exact: true }).click();
+  await expect(page.locator(".verify-point")).toBeHidden();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const saved = await exported(page),
+    point = saved.annotations[0].labels.localization;
+  expect(point?.coverage).toBe("partial");
+  expect(point?.points[0].anchor).toBe("health_bar_center");
+  expect(saved.annotations[0].labels.minions.ally.value).toBeNull();
+  await page.getByRole("button", { name: "Show 1 marks", exact: true }).click();
+  await expect(page.locator(".verify-point")).toBeVisible();
+});
+
+test("unfinished frames remain editable, completed images reopen read-only without unlocking annotations", async ({
+  page,
+}) => {
+  const b = {
+    ...structuredClone(fixture),
+    id: "read-only-history",
+    frames: fixture.frames.slice(0, 2),
+  };
+  await open(page, b);
+  await page.getByLabel("Enemy minions count", { exact: true }).fill("2");
+  await page.getByRole("button", { name: "Save & next", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Previous frame", exact: true })
+    .click();
+  await page.getByLabel("Enemy minions count", { exact: true }).fill("3");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Next frame", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Save & complete batch", exact: true })
+    .click();
+  const before = await exported(page, b.id);
+  await page
+    .getByRole("button", { name: "View saved frames", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Enemy minions count", { exact: true }),
+  ).toHaveValue("3");
+  await expect(
+    page.getByLabel("Enemy minions count", { exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Save", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Next frame", exact: true }).click();
+  await expect(page.getByText("Frame 2 of 2", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "All batches", exact: true }).click();
+  expect((await exported(page, b.id)).annotations).toEqual(before.annotations);
 });
