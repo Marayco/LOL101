@@ -978,3 +978,92 @@ test("unfinished frames remain editable, completed images reopen read-only witho
   await page.getByRole("button", { name: "All batches", exact: true }).click();
   expect((await exported(page, b.id)).annotations).toEqual(before.annotations);
 });
+
+test.describe("review image zoom", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test("zoom/pan/resize preserve original coordinates, pan adds no marks and next frame resets fit", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await open(page);
+    await page.locator(".verify-point-controls>summary").click();
+    await page
+      .getByRole("button", { name: "Mark Enemy minion", exact: true })
+      .click();
+    const image = page.locator(".verify-point-image img");
+    async function place(x: number, y: number) {
+      const r = (await image.boundingBox())!;
+      await page.mouse.click(r.x + r.width * x, r.y + r.height * y);
+    }
+    await image.scrollIntoViewIfNeeded();
+    await place(0.5, 0.5);
+    await expect(page.locator(".verify-point")).toHaveCount(1);
+    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect(page.locator(".verify-zoom-controls")).toContainText("225%");
+    await place(0.6, 0.55);
+    await expect(page.locator(".verify-point")).toHaveCount(2);
+    const viewport = page.locator(".verify-image-viewport");
+    await page.getByRole("button", { name: "Pan image", exact: true }).click();
+    await viewport.scrollIntoViewIfNeeded();
+    const r = (await viewport.boundingBox())!,
+      before = await viewport.evaluate((e) => e.scrollLeft);
+    await page.mouse.move(r.x + r.width * 0.3, r.y + r.height * 0.25);
+    await page.mouse.down();
+    await page.mouse.move(r.x + r.width * 0.3 - 60, r.y + r.height * 0.25, {
+      steps: 6,
+    });
+    await page.mouse.up();
+    await expect(page.locator(".verify-point")).toHaveCount(2);
+    expect(await viewport.evaluate((e) => e.scrollLeft)).toBeGreaterThan(
+      before,
+    );
+    await viewport.focus();
+    const keyboardBefore = await viewport.evaluate((e) => e.scrollLeft);
+    await page.keyboard.press("ArrowRight");
+    expect(await viewport.evaluate((e) => e.scrollLeft)).toBeGreaterThan(
+      keyboardBefore,
+    );
+    await page.setViewportSize({ width: 1000, height: 700 });
+    for (const [index, x, y] of [
+      [0, 0.5, 0.5],
+      [1, 0.6, 0.55],
+    ]) {
+      const imageRect = (await image.boundingBox())!,
+        mark = (await page.locator(".verify-point").nth(index).boundingBox())!;
+      expect(
+        (mark.x + mark.width / 2 - imageRect.x) / imageRect.width,
+      ).toBeCloseTo(x, 2);
+      expect(
+        (mark.y + mark.height / 2 - imageRect.y) / imageRect.height,
+      ).toBeCloseTo(y, 2);
+    }
+    await page.getByRole("button", { name: "Fit image", exact: true }).click();
+    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await page.locator(".verify-point-list>summary").click();
+    await page
+      .getByRole("button", {
+        name: "Edit mark 1: Enemy minion · Body center",
+        exact: true,
+      })
+      .click();
+    await viewport.scrollIntoViewIfNeeded();
+    await place(0.45, 0.5);
+    await page
+      .getByRole("button", { name: "Undo mark edit", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: /^Save(?: & compare)?$/, exact: true })
+      .click();
+    const saved = await exported(page),
+      marks = saved.annotations.at(-1)!.labels.localization!;
+    expect(marks.coordinateSpace).toBe("normalized_original_image");
+    expect(marks.points).toHaveLength(2);
+    expect(marks.points[0].x).toBeCloseTo(0.5, 2);
+    expect(marks.points[1].x).toBeCloseTo(0.6, 2);
+    expect(marks.points[1].y).toBeCloseTo(0.55, 2);
+    expect(saved.frames).toEqual(fixture.frames);
+    await page.getByRole("button", { name: "Next frame", exact: true }).click();
+    await expect(page.locator(".verify-zoom-controls")).toContainText("100%");
+  });
+});

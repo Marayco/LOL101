@@ -753,3 +753,32 @@
 .verify-anchor-choice {
   font-size: 12px;
 }
+
+.verify-zoom-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0;
+}
+.verify-zoom-controls button {
+  padding: 6px 10px;
+  min-height: 32px;
+}
+.verify-zoom-controls button[aria-pressed="true"] {
+  outline: 2px solid var(--accent, #cbea7a);
+}
+.verify-image-viewport {
+  overflow: auto;
+  max-height: 56vh;
+  margin: 0 auto;
+  background: #080b11;
+  border-radius: 8px;
+}
+.verify-image-viewport:focus-visible {
+  outline: 2px solid var(--accent, #cbea7a);
+}
+.verify-image-viewport .verify-point-image {
+  margin: 0;
+}

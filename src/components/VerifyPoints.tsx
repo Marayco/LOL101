@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { imagePoint } from "../../shared/verification-geometry";
 import type {
   Localization,
@@ -27,6 +27,48 @@ export function VerifyPoints({
   onChange: (value: Localization | undefined) => void;
 }) {
   const image = useRef<HTMLImageElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState(false);
+  const scroll = useRef<{ left: number; top: number } | undefined>(undefined);
+  const drag = useRef<
+    | {
+        id: number;
+        x: number;
+        y: number;
+        left: number;
+        top: number;
+        pan: boolean;
+        moved: boolean;
+      }
+    | undefined
+  >(undefined);
+  const suppressClick = useRef(false);
+  useLayoutEffect(() => {
+    if (scroll.current && viewport.current) {
+      viewport.current.scrollLeft = scroll.current.left;
+      viewport.current.scrollTop = scroll.current.top;
+      scroll.current = undefined;
+    }
+  }, [zoom]);
+  function magnify(next: number) {
+    next = Math.max(1, Math.min(4, next));
+    const v = viewport.current;
+    if (v)
+      scroll.current =
+        next === 1
+          ? { left: 0, top: 0 }
+          : {
+              left:
+                ((v.scrollLeft + v.clientWidth / 2) * next) / zoom -
+                v.clientWidth / 2,
+              top:
+                ((v.scrollTop + v.clientHeight / 2) * next) / zoom -
+                v.clientHeight / 2,
+            };
+    if (next === 1) setPan(false);
+    setZoom(next);
+  }
   const [dimensions, setDimensions] = useState<{
     width: number;
     height: number;
@@ -86,50 +128,152 @@ export function VerifyPoints({
   return (
     <>
       <div
-        className="verify-point-image"
+        className="verify-zoom-controls"
+        role="group"
+        aria-label="Image zoom"
+      >
+        <button
+          type="button"
+          onClick={() => magnify(zoom / 1.5)}
+          disabled={zoom <= 1}
+        >
+          Zoom out
+        </button>
+        <span role="status" aria-live="polite">
+          {Math.round(zoom * 100)}%
+        </span>
+        <button
+          type="button"
+          onClick={() => magnify(zoom * 1.5)}
+          disabled={zoom >= 4 || !dimensions}
+        >
+          Zoom in
+        </button>
+        <button type="button" onClick={() => magnify(1)}>
+          Fit image
+        </button>
+        <button
+          type="button"
+          aria-pressed={pan}
+          disabled={zoom === 1}
+          onClick={() => setPan(!pan)}
+        >
+          Pan image
+        </button>
+      </div>
+      <div
+        ref={viewport}
+        className="verify-image-viewport"
+        tabIndex={0}
+        role="region"
+        aria-label="Review image; arrow keys pan when zoomed"
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget || zoom === 1) return;
+          const delta = {
+            ArrowLeft: [-40, 0],
+            ArrowRight: [40, 0],
+            ArrowUp: [0, -40],
+            ArrowDown: [0, 40],
+          }[e.key];
+          if (delta) {
+            e.preventDefault();
+            e.currentTarget.scrollBy(delta[0], delta[1]);
+          }
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0 || e.target !== image.current) return;
+          const v = e.currentTarget;
+          drag.current = {
+            id: e.pointerId,
+            x: e.clientX,
+            y: e.clientY,
+            left: v.scrollLeft,
+            top: v.scrollTop,
+            pan: zoom > 1 && (pan || !marking || disabled),
+            moved: false,
+          };
+          suppressClick.current = false;
+          v.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d || d.id !== e.pointerId) return;
+          const dx = e.clientX - d.x,
+            dy = e.clientY - d.y;
+          if (Math.hypot(dx, dy) > 5) d.moved = true;
+          if (d.pan && d.moved) {
+            e.currentTarget.scrollLeft = d.left - dx;
+            e.currentTarget.scrollTop = d.top - dy;
+          }
+        }}
+        onPointerUp={(e) => {
+          const d = drag.current;
+          if (!d || d.id !== e.pointerId) return;
+          suppressClick.current = d.pan || d.moved;
+          drag.current = undefined;
+          e.currentTarget.releasePointerCapture(e.pointerId);
+          if (!suppressClick.current) place(e.clientX, e.clientY);
+        }}
+        onPointerCancel={() => {
+          drag.current = undefined;
+          suppressClick.current = true;
+        }}
         style={
           dimensions
             ? {
-                maxWidth: `min(100%, ${(60 * dimensions.width) / dimensions.height}vh)`,
+                maxWidth: `min(100%, ${(56 * dimensions.width) / dimensions.height}vh)`,
+                aspectRatio: `${dimensions.width} / ${dimensions.height}`,
+                touchAction:
+                  zoom > 1 && (pan || !marking || disabled) ? "none" : "auto",
               }
             : undefined
         }
       >
-        <img
-          ref={image}
-          src={frame.image}
-          alt={`Mac test ${frame.provenance.session}, frame ${frame.provenance.frameId}`}
-          onLoad={(e) =>
-            setDimensions({
-              width: e.currentTarget.naturalWidth,
-              height: e.currentTarget.naturalHeight,
-            })
-          }
-          onClick={(e) => place(e.clientX, e.clientY)}
-          style={{ cursor: marking && !disabled ? "crosshair" : undefined }}
-        />
-        {points.map((p, i) => (
-          <button
-            key={p.id}
-            type="button"
-            className={`verify-point ${p.target} ${selected === p.id ? "selected" : ""}`}
-            style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }}
-            disabled={disabled}
-            hidden={!showMarks}
-            title={`${targets[p.target]} · ${anchors[p.anchor]} · mark ${i + 1}`}
-            aria-label={`Select mark ${i + 1}: ${targets[p.target]}, ${anchors[p.anchor]}`}
-            onClick={() => {
-              setSelected(p.id);
-              setTarget(p.target);
-              setAnchor(p.anchor);
-              setMarking(true);
+        <div className="verify-point-image" style={{ width: `${zoom * 100}%` }}>
+          <img
+            ref={image}
+            src={frame.image}
+            alt={`Mac test ${frame.provenance.session}, frame ${frame.provenance.frameId}`}
+            onLoad={(e) =>
+              setDimensions({
+                width: e.currentTarget.naturalWidth,
+                height: e.currentTarget.naturalHeight,
+              })
+            }
+            draggable={false}
+            style={{
+              cursor:
+                zoom > 1 && (pan || !marking || disabled)
+                  ? "grab"
+                  : marking && !disabled
+                    ? "crosshair"
+                    : undefined,
             }}
-          >
-            <span className="verify-point-tooltip">
-              {targets[p.target]} · {i + 1}
-            </span>
-          </button>
-        ))}
+          />
+          {points.map((p, i) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`verify-point ${p.target} ${selected === p.id ? "selected" : ""}`}
+              style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }}
+              disabled={disabled}
+              hidden={!showMarks}
+              title={`${targets[p.target]} · ${anchors[p.anchor]} · mark ${i + 1}`}
+              aria-label={`Select mark ${i + 1}: ${targets[p.target]}, ${anchors[p.anchor]}`}
+              onClick={() => {
+                setSelected(p.id);
+                setTarget(p.target);
+                setAnchor(p.anchor);
+                setMarking(true);
+                setPan(false);
+              }}
+            >
+              <span className="verify-point-tooltip">
+                {targets[p.target]} · {i + 1}
+              </span>
+            </button>
+          ))}
+        </div>
       </div>
       <details className="verify-point-controls">
         <summary>Optional location examples · {points.length} marks</summary>
@@ -153,7 +297,7 @@ export function VerifyPoints({
                     setAnchor("body_center");
                   setSelected(undefined);
                   setMarking(true);
-                  setShowMarks(true);
+                  setPan(false);
                   setShowMarks(true);
                 }}
               >
@@ -280,6 +424,7 @@ export function VerifyPoints({
                     setTarget(p.target);
                     setAnchor(p.anchor);
                     setMarking(true);
+                    setPan(false);
                     setShowMarks(true);
                   }}
                 >

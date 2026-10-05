@@ -1181,7 +1181,9 @@ export function Verify() {
                   {colors
                     ? "In this recording: blue is friendly, red is enemy."
                     : "Identify friendly and enemy minions from the image. Use Can't tell when unsure."}{" "}
-                  Choose a count, including 0, or Can't tell.
+                  Count each identifiable minion once when its body or health
+                  bar is visible. Count it once if both are visible. Choose 0
+                  when none are visible, or Can't tell when unsure.
                 </p>
                 <div
                   className={`verify-counts${colors ? " has-confirmed-colors" : ""}`}
