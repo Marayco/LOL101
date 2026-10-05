@@ -80,7 +80,7 @@ for (const [width, height] of [
       await expect(page.locator("footer")).toBeInViewport();
       if (screen === "Verify") {
         const save = page.getByRole("button", {
-          name: "Save & compare",
+          name: /^Save(?: & compare)?$/,
           exact: true,
         });
         await save.scrollIntoViewIfNeeded();

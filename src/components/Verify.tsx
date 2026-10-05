@@ -36,6 +36,8 @@ import {
 } from "../../shared/verification-batch";
 import { reviewInboxSchema } from "../../shared/review-inbox";
 import { receiveInboxReviews } from "../../shared/verification-sync";
+import { completedReviewZip } from "../../shared/verification-zip";
+import { VerifyPoints } from "./VerifyPoints";
 import "./Verify.css";
 const key = "101-verification-v1";
 const equal = (a: unknown, b: unknown) =>
@@ -69,6 +71,15 @@ const words: Record<string, string> = {
   not_observed: "Not seen",
 };
 type Team = keyof VerificationLabels["minions"];
+function newFrameLabels() {
+  const labels = unknownLabels();
+  labels.minions.unassigned = {
+    certainty: "counted",
+    value: 0,
+    color: "unknown",
+  };
+  return labels;
+}
 function changedFields(a: VerificationLabels, b: VerificationLabels) {
   const out: string[] = [];
   for (const team of ["ally", "enemy", "unassigned"] as const)
@@ -76,6 +87,7 @@ function changedFields(a: VerificationLabels, b: VerificationLabels) {
       if (a.minions[team][field] !== b.minions[team][field])
         out.push(`minions.${team}.${field}`);
   for (const k of ["garen", "notes"] as const) if (a[k] !== b[k]) out.push(k);
+  if (!equal(a.localization, b.localization)) out.push("localization");
   return out;
 }
 const historyStatus = (b: BatchSummary) =>
@@ -123,7 +135,7 @@ export function Verify() {
     answered.current = [];
     const f = b.frames[i],
       saved = latestAnnotation(b, f.id);
-    let value = saved?.labels ?? unknownLabels(),
+    let value = saved?.labels ?? newFrameLabels(),
       recovered = false;
     const raw = get(draftKey(b, f));
     if (raw)
@@ -489,6 +501,37 @@ export function Verify() {
     setNotice("");
     void refresh();
   }
+  async function exportCompletedZip(id: string) {
+    if (busyRef.current) return;
+    try {
+      const value = await verifyMedia(
+        verificationBundleSchema.parse(await readVerification(id)),
+      );
+      const state = await readBatchState(id);
+      if (!state)
+        throw Error(
+          "Completed batch state is unavailable. Saved answers are unchanged.",
+        );
+      const bytes = completedReviewZip(value, state);
+      const url = URL.createObjectURL(
+        new Blob([bytes], { type: "application/zip" }),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "101-completed-review.zip";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(
+        "Completed ZIP exported: answers, stills and provenance. Nothing was sent.",
+      );
+    } catch (e) {
+      setNotice(
+        e instanceof Error
+          ? e.message
+          : "ZIP export failed. Saved answers are unchanged.",
+      );
+    }
+  }
   async function exportReview() {
     if (busyRef.current) return;
     try {
@@ -524,23 +567,66 @@ export function Verify() {
   const countControl = (team: Team, title: string) => (
     <label className={`verify-count verify-count-${team}`}>
       {title}
-      <select
-        aria-label={`${title} count`}
-        value={
-          labels.minions[team].certainty === "counted"
-            ? String(labels.minions[team].value)
-            : labels.minions[team].certainty
-        }
-        onChange={(e) => setCount(team, e.target.value)}
-      >
-        <option value="unknown">Can't tell</option>
-        <option value="ambiguous">Partly hidden / unsure</option>
-        {Array.from({ length: 41 }, (_, n) => (
-          <option key={n} value={n}>
-            {n}
-          </option>
-        ))}
-      </select>
+      <span className="verify-number-control">
+        <button
+          type="button"
+          aria-label={`Decrease ${title} count`}
+          disabled={busy || labels.minions[team].value === 0}
+          onClick={() =>
+            setCount(
+              team,
+              String(Math.max(0, (labels.minions[team].value ?? 1) - 1)),
+            )
+          }
+        >
+          −
+        </button>
+        <input
+          type="number"
+          min={0}
+          max={40}
+          step={1}
+          aria-label={`${title} count`}
+          value={labels.minions[team].value ?? ""}
+          onChange={(e) => {
+            const n = Number(e.target.value);
+            if (!e.target.value) setCount(team, "unknown");
+            else if (Number.isInteger(n) && n >= 0 && n <= 40)
+              setCount(team, String(n));
+          }}
+        />
+        <button
+          type="button"
+          aria-label={`Increase ${title} count`}
+          disabled={busy || labels.minions[team].value === 40}
+          onClick={() =>
+            setCount(
+              team,
+              String(Math.min(40, (labels.minions[team].value ?? -1) + 1)),
+            )
+          }
+        >
+          +
+        </button>
+      </span>
+      <span className="verify-certainty-control">
+        <button
+          type="button"
+          aria-label={`Can't tell: ${title}`}
+          aria-pressed={labels.minions[team].certainty === "unknown"}
+          onClick={() => setCount(team, "unknown")}
+        >
+          Can't tell
+        </button>
+        <button
+          type="button"
+          aria-label={`Partly hidden / unsure: ${title}`}
+          aria-pressed={labels.minions[team].certainty === "ambiguous"}
+          onClick={() => setCount(team, "ambiguous")}
+        >
+          Unsure
+        </button>
+      </span>
     </label>
   );
   const prediction = frame && recordedPrediction(frame);
@@ -730,6 +816,14 @@ export function Verify() {
                       </p>
                     )}
                   </div>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void exportCompletedZip(b.id)}
+                  >
+                    Export completed ZIP
+                  </button>
                   <Lock size={17} aria-label="Completed and locked" />
                 </article>
               ))}
@@ -831,9 +925,14 @@ export function Verify() {
                   frame {frame.provenance.frameId}
                 </span>
               </div>
-              <img
-                src={frame.image}
-                alt={`Mac test ${frame.provenance.session}, frame ${frame.provenance.frameId}`}
+              <VerifyPoints
+                key={frame.id}
+                frame={frame}
+                value={labels.localization}
+                disabled={busy || current?.state.phase === "completed"}
+                onChange={(localization) =>
+                  edit({ localization }, ["localization"])
+                }
               />
               <details>
                 <summary>Recording details</summary>
@@ -979,7 +1078,9 @@ export function Verify() {
                   title="Save this answer before seeing the original bot record"
                   onClick={() => void save("compare")}
                 >
-                  Save & compare
+                  {prediction?.minions || prediction?.garen
+                    ? "Save & compare"
+                    : "Save"}
                 </button>
                 {dirty && (
                   <button

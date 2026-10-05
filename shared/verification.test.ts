@@ -296,3 +296,36 @@ it("never initializes clip answers from still labels and retains explicit clip a
   b.annotations[1].labels.abilities.E = "not_observed";
   expect(reviewedAbilityValue(b, "sample", "E")).toBe("unknown");
 });
+it("point labels roundtrip exact dimensions and provenance without changing counts or old labels", async () => {
+  const initial = sample(),
+    labels = unknownLabels();
+  labels.localization = {
+    schema: 1,
+    coordinateSpace: "normalized_original_image",
+    width: 64,
+    height: 32,
+    points: [
+      {
+        id: "b3595eaa-8f23-4d17-9122-4f209ccafded",
+        target: "garen",
+        anchor: "nameplate_center",
+        x: 0.25,
+        y: 0.5,
+      },
+    ],
+  };
+  const saved = annotate(initial, "sample", labels);
+  expect(saved.annotations[0].provenance).toEqual(frame.provenance);
+  expect(saved.annotations[0].labels.minions).toEqual(unknownLabels().minions);
+  expect(saved.annotations[0].labels.garen).toBe("unknown");
+  expect(
+    await verifyMedia(
+      verificationBundleSchema.parse(JSON.parse(JSON.stringify(saved))),
+    ),
+  ).toEqual(saved);
+  labels.localization.width = 65;
+  expect(() => annotate(initial, "sample", labels)).toThrow("dimensions");
+  labels.localization.width = 64;
+  labels.localization.points[0].x = 1.1;
+  expect(() => annotate(initial, "sample", labels)).toThrow();
+});

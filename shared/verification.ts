@@ -12,11 +12,53 @@ const count = z
     "Only an explicit count may have a numeric value",
   );
 const ability = z.enum(["observed", "not_observed", "unknown", "ambiguous"]);
+export const localizationSchema = z
+  .object({
+    schema: z.literal(1),
+    coordinateSpace: z.literal("normalized_original_image"),
+    width: z.number().int().min(1).max(4096),
+    height: z.number().int().min(1).max(2160),
+    points: z
+      .array(
+        z.object({
+          id: z.string().uuid(),
+          target: z.enum(["garen", "ally_minion", "enemy_minion"]),
+          anchor: z.enum([
+            "body_center",
+            "health_bar_center",
+            "nameplate_center",
+          ]),
+          x: z.number().min(0).max(1),
+          y: z.number().min(0).max(1),
+        }),
+      )
+      .max(243),
+  })
+  .superRefine((v, ctx) => {
+    if (new Set(v.points.map((p) => p.id)).size !== v.points.length)
+      ctx.addIssue({ code: "custom", message: "Duplicate point identity" });
+    for (const anchor of [
+      "body_center",
+      "health_bar_center",
+      "nameplate_center",
+    ])
+      for (const target of ["garen", "ally_minion", "enemy_minion"])
+        if (
+          v.points.filter((p) => p.anchor === anchor && p.target === target)
+            .length > (target === "garen" ? 1 : 40)
+        )
+          ctx.addIssue({
+            code: "custom",
+            message: "Too many points for this target and anchor",
+          });
+  });
+export type Localization = z.infer<typeof localizationSchema>;
 export const verificationLabelsSchema = z.object({
   minions: z.object({ ally: count, enemy: count, unassigned: count }),
   garen: z.enum(["visible", "absent", "unknown", "ambiguous"]),
   abilities: z.object({ Q: ability, W: ability, E: ability, R: ability }),
   notes: z.string().max(2000),
+  localization: localizationSchema.optional(),
 });
 export type VerificationLabels = z.infer<typeof verificationLabelsSchema>;
 const provenanceSchema = z.object({
@@ -123,6 +165,7 @@ export const verificationBundleSchema = z
         code: "custom",
         message: "Review exceeds the 25 MB limit",
       });
+    const imageSizes = new Map<string, { width: number; height: number }>();
     const revisions = new Set<string>();
     const ids = new Set<string>();
     for (const f of v.frames) {
@@ -144,6 +187,25 @@ export const verificationBundleSchema = z
           code: "custom",
           message: "Annotation provenance does not match its frame",
         });
+      if (f && a.labels.localization) {
+        try {
+          const dimensions =
+            imageSizes.get(f.id) ??
+            validateMediaHeader(f.image, mediaBytes(f.image));
+          if (dimensions) imageSizes.set(f.id, dimensions);
+          if (
+            !dimensions ||
+            dimensions.width !== a.labels.localization.width ||
+            dimensions.height !== a.labels.localization.height
+          )
+            throw Error("Point dimensions do not match original image");
+        } catch {
+          ctx.addIssue({
+            code: "custom",
+            message: "Point dimensions do not match original image",
+          });
+        }
+      }
       if (a.reviewedMedia === "frame_and_clip" && !f?.clip)
         ctx.addIssue({
           code: "custom",
@@ -389,6 +451,7 @@ export function validateMediaHeader(url: string, bytes: Uint8Array) {
     width * height > 8_847_360
   )
     throw new Error("Image dimensions exceed the supported bounds.");
+  return { width, height };
 }
 
 export async function verifyMedia(bundle: VerificationBundle) {

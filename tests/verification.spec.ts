@@ -143,9 +143,7 @@ test("queue distinguishes new, in-progress and completed work without file contr
   ).not.toBeVisible();
   await expect(page.getByLabel("Import review JSON")).not.toBeVisible();
   await card.getByRole("button", { name: "Start batch" }).click();
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("4");
+  await page.getByLabel("Enemy minions count", { exact: true }).fill("4");
   await page.getByRole("button", { name: "Save & next", exact: true }).click();
   await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "All batches", exact: true }).click();
@@ -173,15 +171,13 @@ test("saves before comparison; accessible navigation marks saved frames and corr
   };
   await open(page, b);
   await expect(page.getByLabel("Original detection comparison")).toHaveCount(0);
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("4");
+  await page.getByLabel("Enemy minions count", { exact: true }).fill("4");
   await expect(page.getByLabel("Frame navigation")).toBeDisabled();
   await expect(
     page.getByRole("button", { name: "All batches" }),
   ).toBeDisabled();
   await page
-    .getByRole("button", { name: "Save & compare", exact: true })
+    .getByRole("button", { name: /^Save(?: & compare)?$/, exact: true })
     .click();
   await expect(
     page.getByText("You counted 1 fewer", { exact: true }),
@@ -189,9 +185,7 @@ test("saves before comparison; accessible navigation marks saved frames and corr
   const first = await exported(page);
   expect(first.annotations).toHaveLength(1);
   expect(first.annotations[0].reviewedMedia).toBe("frame_only");
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("3");
+  await page.getByLabel("Enemy minions count", { exact: true }).fill("3");
   await page.getByRole("button", { name: "Save & next", exact: true }).click();
   await page
     .getByRole("button", { name: "Frame 1, saved", exact: true })
@@ -215,14 +209,10 @@ test("completion is atomic, locked, logged on Mac and deduplicated after reload"
   const route = await delivery(page, b, { log: true });
   await queue(page);
   await page.getByRole("button", { name: "Start batch" }).click();
-  await page
-    .getByLabel("Friendly minions count", { exact: true })
-    .selectOption("6");
+  await page.getByLabel("Friendly minions count", { exact: true }).fill("6");
   await page.getByRole("button", { name: "Save & next", exact: true }).click();
   await expect(page.getByText("Frame 2 of 2", { exact: true })).toBeVisible();
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("0");
+  await page.getByLabel("Enemy minions count", { exact: true }).fill("0");
   await page
     .getByRole("button", { name: "Save & complete batch", exact: true })
     .evaluate((e: HTMLButtonElement) => {
@@ -321,9 +311,7 @@ test("save failure on final frame does not advance, complete or submit and draft
   const route = await delivery(page, b, { log: true });
   await queue(page);
   await page.getByRole("button", { name: "Start batch" }).click();
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("3");
+  await page.getByLabel("Enemy minions count", { exact: true }).fill("3");
   await page.evaluate(() => {
     const orig = IDBDatabase.prototype.transaction;
     IDBDatabase.prototype.transaction = function (...args: any[]) {
@@ -411,9 +399,7 @@ test("late arrivals cannot replace unsaved work; duplicate delivery resumes offl
     });
   });
   await open(page);
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("6");
+  await page.getByLabel("Enemy minions count", { exact: true }).fill("6");
   arrives = true;
   await page.clock.runFor(15000);
   await expect(
@@ -446,9 +432,7 @@ test("inbox repairs missing media while retaining partial legacy labels and revi
   const route = await delivery(page, b);
   await queue(page);
   await page.getByRole("button", { name: "Start batch" }).click();
-  await page
-    .getByLabel("Friendly minions count", { exact: true })
-    .selectOption("5");
+  await page.getByLabel("Friendly minions count", { exact: true }).fill("5");
   await page.getByRole("button", { name: "Save & next", exact: true }).click();
   const before = await exported(page);
   await page.evaluate(async (id) => {
@@ -483,7 +467,7 @@ test("inbox repairs missing media while retaining partial legacy labels and revi
   await expect(page.getByText("Frame 2 of 10", { exact: true })).toBeVisible();
   expect(route.downloads()).toBe(2);
   expect((await exported(page)).annotations).toEqual(before.annotations);
-  await page.getByRole("button", { name: "Save & compare" }).click();
+  await page.getByRole("button", { name: /^Save(?: & compare)?$/ }).click();
   const after = await exported(page);
   expect(after.annotations[0]).toEqual(before.annotations[0]);
   expect(after.annotations[1].reviewerId).not.toBe(
@@ -495,9 +479,12 @@ test("malformed, oversized and conflicting imports cannot replace saved labels",
 }) => {
   await open(page);
   await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("ambiguous");
-  await page.getByRole("button", { name: "Save & compare" }).click();
+    .getByRole("button", {
+      name: "Partly hidden / unsure: Enemy minions",
+      exact: true,
+    })
+    .click();
+  await page.getByRole("button", { name: /^Save(?: & compare)?$/ }).click();
   const before = await exported(page);
   await recovery(page);
   const input = page.getByLabel("Import review JSON");
@@ -653,12 +640,8 @@ test("completion in another tab prevents a stale correction from changing locked
   await expect(
     other.getByLabel("Enemy minions count", { exact: true }),
   ).toBeVisible();
-  await other
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("9");
-  await page
-    .getByLabel("Enemy minions count", { exact: true })
-    .selectOption("3");
+  await other.getByLabel("Enemy minions count", { exact: true }).fill("9");
+  await page.getByLabel("Enemy minions count", { exact: true }).fill("3");
   await page.getByRole("button", { name: "Save & complete batch" }).click();
   await expect(
     page.getByLabel("Completed batch two-tab-lock", { exact: true }),
@@ -703,4 +686,210 @@ test("partial legacy labels are bound to the original delivered packet before co
   expect(saved.annotations[0]).toEqual(prior.annotations[0]);
   expect(saved.frames).toEqual(original.frames);
   expect(route.logs).toHaveLength(1);
+});
+
+test("guided points persist through draft/reload/save/export and stay separate from counts", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(
+    page.getByLabel("Enemy minions count", { exact: true }),
+  ).toHaveValue("");
+  await page
+    .locator(".verify-extra-count")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
+  await expect(
+    page.getByLabel("Team unclear minions count", { exact: true }),
+  ).toHaveValue("0");
+  await page
+    .getByRole("button", {
+      name: "Can't tell: Team unclear minions",
+      exact: true,
+    })
+    .click();
+  await page
+    .locator(".verify-point-controls")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
+  await page.getByRole("button", { name: "Mark Garen", exact: true }).click();
+  await page
+    .getByLabel("Anchor", { exact: true })
+    .selectOption("nameplate_center");
+  await page.getByRole("button", { name: "Mark Garen", exact: true }).click();
+  const image = page.locator(".verify-point-image img");
+  await image.click({
+    position: {
+      x: (await image.boundingBox())!.width * 0.25,
+      y: (await image.boundingBox())!.height * 0.5,
+    },
+  });
+  await expect(page.getByLabel("Original detection comparison")).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await expect(page.locator(".verify-point")).toHaveCount(1);
+  await page
+    .locator(".verify-point-controls")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
+  await page
+    .locator(".verify-point-list")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
+  await page.getByRole("button", { name: /Edit mark 1:/ }).click();
+  await image.click({
+    position: {
+      x: (await image.boundingBox())!.width * 0.6,
+      y: (await image.boundingBox())!.height * 0.4,
+    },
+  });
+  await page.getByRole("button", { name: "Undo mark edit" }).click();
+  await page
+    .getByRole("button", { name: "Mark Friendly minion", exact: true })
+    .click();
+  await page.getByLabel("Anchor", { exact: true }).selectOption("body_center");
+  await image.click({
+    position: {
+      x: (await image.boundingBox())!.width * 0.4,
+      y: (await image.boundingBox())!.height * 0.7,
+    },
+  });
+  await page
+    .getByRole("button", { name: "Remove mark 2", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Undo mark edit" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const b = await exported(page),
+    a = b.annotations.at(-1)!;
+  expect(a.labels.localization?.points).toHaveLength(2);
+  expect(a.labels.localization?.points[0].x).toBeCloseTo(0.25, 2);
+  expect(a.labels.localization?.points[0].y).toBeCloseTo(0.5, 2);
+  expect(a.labels.localization?.points[0].anchor).toBe("nameplate_center");
+  expect(a.labels.minions.ally.certainty).toBe("unknown");
+  expect(a.labels.minions.unassigned.certainty).toBe("unknown");
+  expect(a.provenance).toEqual(b.frames[0].provenance);
+  await page.getByRole("button", { name: "Save & next", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Frame 1, saved", exact: true })
+    .click();
+  await expect(page.locator(".verify-point")).toHaveCount(2);
+});
+
+test("compact counts fit low-height Windows views and preserve explicit saved uncertainty", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 880, height: 481 });
+  await open(page);
+  const input = page.getByLabel("Friendly minions count", { exact: true });
+  await input.fill("4");
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("5");
+  await page
+    .getByRole("button", { name: "Increase Friendly minions count" })
+    .click();
+  await expect(input).toHaveValue("6");
+  await page
+    .getByRole("button", { name: "Can't tell: Friendly minions", exact: true })
+    .click();
+  await expect(input).toHaveValue("");
+  await page
+    .locator(".verify-extra-count")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
+  await page
+    .getByRole("button", {
+      name: "Partly hidden / unsure: Team unclear minions",
+      exact: true,
+    })
+    .click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await page
+    .locator(".verify-extra-count")
+    .evaluate((e: HTMLDetailsElement) => (e.open = true));
+  await expect(
+    page.getByLabel("Team unclear minions count", { exact: true }),
+  ).toHaveValue("");
+  const uncertainty = page.getByRole("button", {
+    name: "Partly hidden / unsure: Team unclear minions",
+    exact: true,
+  });
+  await expect(uncertainty).toHaveAttribute("aria-pressed", "true");
+  await uncertainty.scrollIntoViewIfNeeded();
+  await expect(uncertainty).toBeInViewport();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    ),
+  ).toBeLessThanOrEqual(1);
+});
+
+test.describe("point overlay at high DPI", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test("marks stay aligned after resize and CSS zoom", async ({ page }) => {
+    await open(page);
+    await page
+      .locator(".verify-point-controls")
+      .evaluate((e: HTMLDetailsElement) => (e.open = true));
+    await page.getByRole("button", { name: "Mark Garen", exact: true }).click();
+    const image = page.locator(".verify-point-image img");
+    const rect = (await image.boundingBox())!;
+    await image.click({
+      position: { x: rect.width * 0.3, y: rect.height * 0.6 },
+    });
+    for (const width of [1440, 880, 720]) {
+      await page.setViewportSize({ width, height: 650 });
+      await page
+        .locator(".verify-point-image")
+        .evaluate((e: HTMLElement) => (e.style.zoom = "1.25"));
+      const current = (await image.boundingBox())!,
+        mark = (await page.locator(".verify-point").boundingBox())!;
+      expect((mark.x + mark.width / 2 - current.x) / current.width).toBeCloseTo(
+        0.3,
+        2,
+      );
+      expect(
+        (mark.y + mark.height / 2 - current.y) / current.height,
+      ).toBeCloseTo(0.6, 2);
+    }
+    await page
+      .locator(".verify-evidence")
+      .screenshot({ path: ".101/verify-point-candidate/point-controls.png" });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const result = await exported(page);
+    expect(
+      result.annotations.at(-1)?.labels.localization?.points[0].x,
+    ).toBeCloseTo(0.3, 2);
+    await page.screenshot({
+      path: ".101/verify-points-high-dpi.png",
+      fullPage: true,
+    });
+  });
+});
+
+test("completed ZIP downloads only after the atomic lock without altering saved labels", async ({
+  page,
+}) => {
+  const b = {
+    ...structuredClone(fixture),
+    id: "zip-local",
+    frames: [fixture.frames[0]],
+  };
+  await open(page, b);
+  await expect(
+    page.getByRole("button", { name: "Export completed ZIP" }),
+  ).toHaveCount(0);
+  await page.getByLabel("Enemy minions count", { exact: true }).fill("2");
+  await page
+    .getByRole("button", { name: "Save & complete batch", exact: true })
+    .click();
+  const card = page.getByLabel("Completed batch zip-local", { exact: true });
+  const download = page.waitForEvent("download");
+  await card
+    .getByRole("button", { name: "Export completed ZIP", exact: true })
+    .click();
+  const file = await (await download).path();
+  const bytes = await readFile(file!);
+  expect(bytes.readUInt32LE(0)).toBe(0x04034b50);
+  await expect(card.getByLabel("Completed and locked")).toBeVisible();
+  expect(
+    (await exported(page, "zip-local")).annotations[0].labels.minions.enemy
+      .value,
+  ).toBe(2);
 });
