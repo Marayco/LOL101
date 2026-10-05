@@ -10,7 +10,7 @@ import {
   verifyMedia,
 } from "../shared/verification";
 
-it.each(["legacy", "capture_observation"])(
+it.each(["legacy", "capture_observation", "regional_candidates"])(
   "accepts %s Python evidence through the current review contract without inventing labels",
   async (kind) => {
     const root = mkdtempSync(join(tmpdir(), "101-producer-contract-"));
@@ -26,7 +26,8 @@ root=Path(sys.argv[1]);source=root/'runs/20261005T160230.120271Z';source.mkdir(p
 (source/'source-provenance.json').write_text(json.dumps({'commit':'a'*40}))
 (source/'summary.json').write_text('{}');(source/'shadow-config.json').write_text('{"enabled":false}')
 retain(source,'verify-observation-00',np.zeros((748,1280,3),np.uint8),
-       {'ready':False,'reason':'synthetic contract fixture','minionCounts':{'ally':2,'enemy':0}},
+       ({'ready':True,'hero':{'x':.46,'y':.35},'minions':[{'x':.55,'y':.35,'width':.03},{'x':.75,'y':.4,'width':.04}]} if sys.argv[2]=='regional_candidates' else
+        {'ready':False,'reason':'synthetic contract fixture','minionCounts':{'ally':2,'enemy':0}}),
        {'frameId':23,'at':125.5,'source':'native_estimate'},42)
 if sys.argv[2]=='legacy':
  p=source/'verify-observation-00.json';info=json.loads(p.read_text());del info['reviewObservation'];p.write_text(json.dumps(info))
@@ -54,7 +55,11 @@ print(json.dumps(result))
       );
       await verifyMedia(packet);
       expect(packet.annotations).toEqual([]);
-      expect(recordedPrediction(packet.frames[0])?.minions).toEqual(
+      if (kind === "regional_candidates") {
+        expect(packet.frames[0].regionReview?.regions).toHaveLength(2);
+        expect(packet.frames[0].regionReview?.imageSha256).toBe(packet.frames[0].provenance.imageSha256);
+        expect(packet.frames[0].predictions).toBeUndefined();
+      } else expect(recordedPrediction(packet.frames[0])?.minions).toEqual(
         kind === "legacy"
           ? { ally: 2, enemy: 0 }
           : { ally: null, enemy: null, unassigned: null },

@@ -267,7 +267,7 @@ export function VerifyPoints({
             style={{
               cursor:
                 zoom > 1
-                  ? "grab"
+                  ? "default"
                   : marking && !disabled
                     ? "crosshair"
                     : undefined,

@@ -1005,6 +1005,7 @@ test.describe("review image zoom", () => {
     );
     await page.mouse.wheel(0, -810.93);
     await expect(page.locator(".verify-zoom-controls")).toContainText("225%");
+    await expect(image).toHaveCSS("cursor", "default");
     await place(0.6, 0.55);
     await expect(page.locator(".verify-point")).toHaveCount(2);
     const viewport = page.locator(".verify-image-viewport");
@@ -1016,6 +1017,7 @@ test.describe("review image zoom", () => {
     await page.mouse.move(r.x + r.width * 0.3 - 60, r.y + r.height * 0.25, {
       steps: 6,
     });
+    await expect(image).toHaveCSS("cursor", "default");
     await page.mouse.up();
     await expect(page.locator(".verify-point")).toHaveCount(2);
     expect(await viewport.evaluate((e) => e.scrollLeft)).toBeGreaterThan(
