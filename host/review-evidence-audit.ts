@@ -33,7 +33,7 @@ async function inventory(root: string, limit: number) {
 async function readReceipt(root: string, name: string) {
   const file = await open(
     join(root, name),
-    constants.O_RDONLY | constants.O_NOFOLLOW,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {
     const stat = await file.stat();

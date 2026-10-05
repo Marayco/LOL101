@@ -23,7 +23,7 @@ export class ReviewInbox {
       throw Error("Private review directory required");
     const f = await open(
       join(this.root, name),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     try {
       const s = await f.stat();

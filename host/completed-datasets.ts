@@ -134,7 +134,7 @@ export class CompletedDatasets {
       throw Error("Private dataset directory required");
     const file = await open(
       join(root, name),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     try {
       const s = await file.stat();

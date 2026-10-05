@@ -40,7 +40,10 @@ export class ReviewCompletionLog {
       `${request.packetId}.${request.reviewerId}.json`,
     );
     const read = async () => {
-      const f = await open(name, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const f = await open(
+        name,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
       try {
         const stat = await f.stat();
         if (!stat.isFile() || stat.size > 20000)
