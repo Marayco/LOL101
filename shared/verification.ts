@@ -12,6 +12,55 @@ const count = z
     "Only an explicit count may have a numeric value",
   );
 const ability = z.enum(["observed", "not_observed", "unknown", "ambiguous"]);
+/** Proposed regions are prompts, never human boxes or an exhaustive survey. */
+export const regionReviewSchema = z
+  .object({
+    schema: z.literal(1),
+    coverage: z.literal("partial_candidates"),
+    coordinateSpace: z.literal("normalized_original_image"),
+    imageSha256: sha,
+    regions: z
+      .array(
+        z
+          .object({
+            id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+            x: z.number().min(0).max(1),
+            y: z.number().min(0).max(1),
+            width: z.number().positive().max(1),
+            height: z.number().positive().max(1),
+            selectionReason: z.enum([
+              "count_disagreement",
+              "unresolved_candidate",
+            ]),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(3),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (
+      new Set(v.regions.map((r) => r.id)).size !== v.regions.length ||
+      v.regions.some((r) => r.x + r.width > 1 || r.y + r.height > 1)
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Invalid or duplicate candidate region",
+      });
+  });
+export const regionAnswerSchema = z
+  .object({
+    regionId: z.string().regex(/^[a-z0-9-]{1,40}$/),
+    classification: z.enum([
+      "friendly_minion",
+      "enemy_minion",
+      "not_minion",
+      "obscured_multiple_unsure",
+      "skipped",
+    ]),
+  })
+  .strict();
 export const localizationSchema = z
   .object({
     schema: z.literal(1),
@@ -60,6 +109,7 @@ export const verificationLabelsSchema = z.object({
   abilities: z.object({ Q: ability, W: ability, E: ability, R: ability }),
   notes: z.string().max(2000),
   localization: localizationSchema.optional(),
+  regionAnswers: z.array(regionAnswerSchema).max(3).optional(),
 });
 export type VerificationLabels = z.infer<typeof verificationLabelsSchema>;
 const provenanceSchema = z.object({
@@ -84,6 +134,7 @@ const frameSchema = z
       .max(3_000_000)
       .regex(/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/),
     predictions: z.record(z.string(), z.unknown()).optional(),
+    regionReview: regionReviewSchema.optional(),
     clip: z
       .object({
         video: z
@@ -106,6 +157,14 @@ const frameSchema = z
       .optional(),
   })
   .superRefine((frame, ctx) => {
+    if (
+      frame.regionReview &&
+      frame.regionReview.imageSha256 !== frame.provenance.imageSha256
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Candidate regions must match the original image",
+      });
     if (!frame.clip) return;
     const samples = frame.clip.samples;
     if (
@@ -188,6 +247,23 @@ export const verificationBundleSchema = z
           code: "custom",
           message: "Annotation provenance does not match its frame",
         });
+      if (f?.regionReview) {
+        const ids = a.labels.regionAnswers?.map((r) => r.regionId) ?? [];
+        if (
+          new Set(ids).size !== ids.length ||
+          ids.length !== f.regionReview.regions.length ||
+          f.regionReview.regions.some((r) => !ids.includes(r.id))
+        )
+          ctx.addIssue({
+            code: "custom",
+            message: "Answer or explicitly skip each selected region",
+          });
+      } else if (a.labels.regionAnswers?.length) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Regional answers require original candidate regions",
+        });
+      }
       if (f && a.labels.localization) {
         try {
           const dimensions =
@@ -501,6 +577,8 @@ export function mergeReview(
     saved.frames.some(
       (f, i) =>
         f.id !== incoming.frames[i].id ||
+        JSON.stringify(f.regionReview) !==
+          JSON.stringify(incoming.frames[i].regionReview) ||
         JSON.stringify(f.provenance) !==
           JSON.stringify(incoming.frames[i].provenance),
     )

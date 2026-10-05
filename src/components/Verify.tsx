@@ -46,6 +46,7 @@ import {
   type DatasetSyncState,
 } from "../../shared/completed-dataset-sync";
 import { VerifyPoints } from "./VerifyPoints";
+import { VerifyRegions } from "./VerifyRegions";
 import { ReviewDeliverySettings } from "./ReviewDeliverySettings";
 import type { ReviewDeliveryStatus } from "../../shared/review-delivery";
 import "./Verify.css";
@@ -98,6 +99,7 @@ function changedFields(a: VerificationLabels, b: VerificationLabels) {
         out.push(`minions.${team}.${field}`);
   for (const k of ["garen", "notes"] as const) if (a[k] !== b[k]) out.push(k);
   if (!equal(a.localization, b.localization)) out.push("localization");
+  if (!equal(a.regionAnswers, b.regionAnswers)) out.push("regionAnswers");
   return out;
 }
 const historyStatus = (b: BatchSummary) =>
@@ -246,7 +248,8 @@ export function Verify() {
     answered.current = [];
     const f = b.frames[i],
       saved = latestAnnotation(b, f.id);
-    let value = saved?.labels ?? newFrameLabels(),
+    let value =
+        saved?.labels ?? (f.regionReview ? unknownLabels() : newFrameLabels()),
       recovered = false;
     const raw = get(draftKey(b, f));
     if (raw && !readOnly)
@@ -783,6 +786,11 @@ export function Verify() {
     labels.minions[team].certainty === "counted"
       ? labels.minions[team].value
       : words[labels.minions[team].certainty];
+  const regionsAnswered =
+    !frame?.regionReview ||
+    frame.regionReview.regions.every((r) =>
+      labels.regionAnswers?.some((a) => a.regionId === r.id),
+    );
 
   return (
     <section className="verify-page" aria-label="Verify perception">
@@ -794,7 +802,9 @@ export function Verify() {
           </h1>
           <p>
             {bundle
-              ? "Label this still. Save your answer, then move to the next unreviewed frame."
+              ? frame?.regionReview
+                ? "Classify the marked regions, then save. Skip any region you cannot judge."
+                : "Label this still. Save your answer, then move to the next unreviewed frame."
               : "New batches arrive from your Mac. Completed work stays locked in history."}
           </p>
         </div>
@@ -1137,7 +1147,9 @@ export function Verify() {
                 <strong>
                   {current?.state.phase === "completed"
                     ? "Saved image · read only"
-                    : "Label THIS image"}
+                    : frame.regionReview
+                      ? "Review selected regions"
+                      : "Label THIS image"}
                 </strong>
                 <span>
                   Game time {frame.provenance.gameTime.toFixed(2)}s · source
@@ -1172,76 +1184,89 @@ export function Verify() {
                       ? `Saved · revision ${saved.revision}`
                       : "Not reviewed yet"}
               </div>
-              <fieldset
-                className="verify-form"
-                disabled={busy || current?.state.phase === "completed"}
-              >
-                <legend>Visible minions in this image</legend>
-                <p>
-                  {colors
-                    ? "In this recording: blue is friendly, red is enemy."
-                    : "Identify friendly and enemy minions from the image. Use Can't tell when unsure."}{" "}
-                  Count each identifiable minion once when its body or health
-                  bar is visible. Count it once if both are visible. Choose 0
-                  when none are visible, or Can't tell when unsure.
-                </p>
-                <div
-                  className={`verify-counts${colors ? " has-confirmed-colors" : ""}`}
+              {frame.regionReview ? (
+                <VerifyRegions
+                  frame={frame}
+                  value={labels.regionAnswers}
+                  disabled={busy || current?.state.phase === "completed"}
+                  onChange={(regionAnswers) =>
+                    edit({ regionAnswers }, ["regionAnswers"])
+                  }
+                />
+              ) : (
+                <fieldset
+                  className="verify-form"
+                  disabled={busy || current?.state.phase === "completed"}
                 >
-                  {countControl("ally", "Friendly minions")}
-                  {countControl("enemy", "Enemy minions")}
-                </div>
-                <p className="verify-save-help">
-                  0 = none visible. Can't tell = unreadable. Partly hidden /
-                  unsure = visible, but no exact count.
-                </p>
-                <details className="verify-extra-count">
-                  <summary>
-                    Minions whose team you can't tell
-                    {labels.minions.unassigned.certainty === "counted"
-                      ? ` · ${labels.minions.unassigned.value}`
-                      : ""}
-                  </summary>
-                  {countControl("unassigned", "Team unclear minions")}
-                </details>
-                <label>
-                  Is Garen visible in this image?
-                  <select
-                    aria-label="Garen visible"
-                    value={labels.garen}
-                    onChange={(e) =>
-                      edit({
-                        garen: e.target.value as VerificationLabels["garen"],
-                      })
-                    }
+                  <legend>Visible minions in this image</legend>
+                  <p>
+                    {colors
+                      ? "In this recording: blue is friendly, red is enemy."
+                      : "Identify friendly and enemy minions from the image. Use Can't tell when unsure."}{" "}
+                    Count each identifiable minion once when its body or health
+                    bar is visible. Count it once if both are visible. Choose 0
+                    when none are visible, or Can't tell when unsure.
+                  </p>
+                  <div
+                    className={`verify-counts${colors ? " has-confirmed-colors" : ""}`}
                   >
-                    {["unknown", "ambiguous", "visible", "absent"].map((v) => (
-                      <option key={v} value={v}>
-                        {words[v]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <details className="verify-notes" key={frame.id}>
-                  <summary>
-                    Notes (optional){labels.notes ? " · note added" : ""}
-                  </summary>
+                    {countControl("ally", "Friendly minions")}
+                    {countControl("enemy", "Enemy minions")}
+                  </div>
+                  <p className="verify-save-help">
+                    0 = none visible. Can't tell = unreadable. Partly hidden /
+                    unsure = visible, but no exact count.
+                  </p>
+                  <details className="verify-extra-count">
+                    <summary>
+                      Minions whose team you can't tell
+                      {labels.minions.unassigned.certainty === "counted"
+                        ? ` · ${labels.minions.unassigned.value}`
+                        : ""}
+                    </summary>
+                    {countControl("unassigned", "Team unclear minions")}
+                  </details>
                   <label>
-                    Your note
-                    <textarea
-                      aria-label="Review notes"
-                      maxLength={2000}
-                      value={labels.notes}
-                      onChange={(e) => edit({ notes: e.target.value })}
-                    />
+                    Is Garen visible in this image?
+                    <select
+                      aria-label="Garen visible"
+                      value={labels.garen}
+                      onChange={(e) =>
+                        edit({
+                          garen: e.target.value as VerificationLabels["garen"],
+                        })
+                      }
+                    >
+                      {["unknown", "ambiguous", "visible", "absent"].map(
+                        (v) => (
+                          <option key={v} value={v}>
+                            {words[v]}
+                          </option>
+                        ),
+                      )}
+                    </select>
                   </label>
-                </details>
-              </fieldset>
+                  <details className="verify-notes" key={frame.id}>
+                    <summary>
+                      Notes (optional){labels.notes ? " · note added" : ""}
+                    </summary>
+                    <label>
+                      Your note
+                      <textarea
+                        aria-label="Review notes"
+                        maxLength={2000}
+                        value={labels.notes}
+                        onChange={(e) => edit({ notes: e.target.value })}
+                      />
+                    </label>
+                  </details>
+                </fieldset>
+              )}
               {current?.state.phase !== "completed" && (
                 <div className="verify-actions">
                   <button
                     className="primary"
-                    disabled={busy}
+                    disabled={busy || !regionsAnswered}
                     onClick={() =>
                       void save(
                         reviewed === bundle.frames.length && !dirty
@@ -1259,7 +1284,7 @@ export function Verify() {
                   </button>
                   <button
                     className="secondary"
-                    disabled={busy}
+                    disabled={busy || !regionsAnswered}
                     title="Save this answer before seeing the original bot record"
                     onClick={() => void save("compare")}
                   >
@@ -1292,127 +1317,130 @@ export function Verify() {
                       ? "Completing this batch locks every saved answer."
                       : "Saved answers can be adjusted until you complete this batch."}
               </p>
-              {revealed === frame.id && !dirty && saved && (
-                <div
-                  ref={comparisonRef}
-                  tabIndex={-1}
-                  className="verify-comparison"
-                  aria-label="Original detection comparison"
-                >
-                  <h2>Your answers and the bot's record</h2>
-                  <p>
-                    Your answers are saved. Differences are not a grade; the bot
-                    can be wrong.
-                  </p>
-                  {prediction?.detectionScope && (
+              {!frame.regionReview &&
+                revealed === frame.id &&
+                !dirty &&
+                saved && (
+                  <div
+                    ref={comparisonRef}
+                    tabIndex={-1}
+                    className="verify-comparison"
+                    aria-label="Original detection comparison"
+                  >
+                    <h2>Your answers and the bot's record</h2>
                     <p>
-                      Original detector scanned the gameplay region; these are
-                      model observations, not ground truth.
+                      Your answers are saved. Differences are not a grade; the
+                      bot can be wrong.
                     </p>
-                  )}
-                  {observation && (
-                    <p>
-                      Recorded perception status:{" "}
-                      {observation.ready === undefined
-                        ? "Not recorded"
-                        : observation.ready
-                          ? "Ready"
-                          : "Not ready"}
-                      {observation.reason ? ` · ${observation.reason}` : ""}
-                    </p>
-                  )}
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Image question</th>
-                        <th>You</th>
-                        <th>Bot recorded</th>
-                        <th>Difference</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(["ally", "enemy", "unassigned"] as const).map(
-                        (team) => {
-                          const bot = prediction?.minions?.[team],
-                            human = labels.minions[team];
-                          return (
-                            <tr key={team}>
-                              <th>
-                                {team === "ally"
-                                  ? "Friendly minions"
-                                  : team === "enemy"
-                                    ? "Enemy minions"
-                                    : "Team unclear"}
-                              </th>
-                              <td>{humanCount(team)}</td>
-                              <td>
-                                {bot === null
-                                  ? "Can't tell (bot)"
-                                  : (bot ?? "Not recorded")}
-                              </td>
-                              <td>
-                                {bot == null
-                                  ? "—"
-                                  : human.certainty !== "counted"
-                                    ? "Can't compare"
-                                    : human.value === bot
-                                      ? "Same count"
-                                      : `You counted ${Math.abs(human.value! - bot)} ${human.value! > bot ? "more" : "fewer"}`}
-                              </td>
-                            </tr>
-                          );
-                        },
-                      )}
-                      <tr>
-                        <th>Garen visible</th>
-                        <td>{words[labels.garen]}</td>
-                        <td>
-                          {prediction?.garen
-                            ? words[prediction.garen]
-                            : "Not recorded"}
-                        </td>
-                        <td>
-                          {prediction?.garen &&
-                          ["visible", "absent"].includes(labels.garen) &&
-                          ["visible", "absent"].includes(prediction.garen)
-                            ? labels.garen === prediction.garen
-                              ? "Same answer"
-                              : "Different answer"
-                            : "—"}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  {prediction && (
-                    <p>
-                      Original record: frame {prediction.frameId}, same captured
-                      image. No detector replay.
-                    </p>
-                  )}
-                  {!prediction && (
-                    <p>
-                      This review does not include original bot counts. Missing
-                      values are not zero.
-                    </p>
-                  )}
-                  <details>
-                    <summary>Original recorded prediction details</summary>
-                    <pre>
-                      {JSON.stringify(
-                        frame.predictions ?? { status: "not recorded" },
-                        null,
-                        2,
-                      )}
-                    </pre>
-                    {prediction && (
+                    {prediction?.detectionScope && (
                       <p>
-                        Source: {prediction.sourceFile} · SHA-256{" "}
-                        {prediction.sourceSha256}
+                        Original detector scanned the gameplay region; these are
+                        model observations, not ground truth.
                       </p>
                     )}
-                  </details>
-                </div>
-              )}{" "}
+                    {observation && (
+                      <p>
+                        Recorded perception status:{" "}
+                        {observation.ready === undefined
+                          ? "Not recorded"
+                          : observation.ready
+                            ? "Ready"
+                            : "Not ready"}
+                        {observation.reason ? ` · ${observation.reason}` : ""}
+                      </p>
+                    )}
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Image question</th>
+                          <th>You</th>
+                          <th>Bot recorded</th>
+                          <th>Difference</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(["ally", "enemy", "unassigned"] as const).map(
+                          (team) => {
+                            const bot = prediction?.minions?.[team],
+                              human = labels.minions[team];
+                            return (
+                              <tr key={team}>
+                                <th>
+                                  {team === "ally"
+                                    ? "Friendly minions"
+                                    : team === "enemy"
+                                      ? "Enemy minions"
+                                      : "Team unclear"}
+                                </th>
+                                <td>{humanCount(team)}</td>
+                                <td>
+                                  {bot === null
+                                    ? "Can't tell (bot)"
+                                    : (bot ?? "Not recorded")}
+                                </td>
+                                <td>
+                                  {bot == null
+                                    ? "—"
+                                    : human.certainty !== "counted"
+                                      ? "Can't compare"
+                                      : human.value === bot
+                                        ? "Same count"
+                                        : `You counted ${Math.abs(human.value! - bot)} ${human.value! > bot ? "more" : "fewer"}`}
+                                </td>
+                              </tr>
+                            );
+                          },
+                        )}
+                        <tr>
+                          <th>Garen visible</th>
+                          <td>{words[labels.garen]}</td>
+                          <td>
+                            {prediction?.garen
+                              ? words[prediction.garen]
+                              : "Not recorded"}
+                          </td>
+                          <td>
+                            {prediction?.garen &&
+                            ["visible", "absent"].includes(labels.garen) &&
+                            ["visible", "absent"].includes(prediction.garen)
+                              ? labels.garen === prediction.garen
+                                ? "Same answer"
+                                : "Different answer"
+                              : "—"}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    {prediction && (
+                      <p>
+                        Original record: frame {prediction.frameId}, same
+                        captured image. No detector replay.
+                      </p>
+                    )}
+                    {!prediction && (
+                      <p>
+                        This review does not include original bot counts.
+                        Missing values are not zero.
+                      </p>
+                    )}
+                    <details>
+                      <summary>Original recorded prediction details</summary>
+                      <pre>
+                        {JSON.stringify(
+                          frame.predictions ?? { status: "not recorded" },
+                          null,
+                          2,
+                        )}
+                      </pre>
+                      {prediction && (
+                        <p>
+                          Source: {prediction.sourceFile} · SHA-256{" "}
+                          {prediction.sourceSha256}
+                        </p>
+                      )}
+                    </details>
+                  </div>
+                )}{" "}
             </div>
           </div>
         </>

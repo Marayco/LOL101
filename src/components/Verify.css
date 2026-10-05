@@ -782,3 +782,34 @@
 .verify-image-viewport .verify-point-image {
   margin: 0;
 }
+.verify-region-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.verify-region-overlay rect,
+.verify-region-overlay path {
+  fill: none;
+  stroke: white;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 2px black);
+}
+.verify-region-overlay text {
+  font-size: 24px;
+}
+.verify-region-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+.verify-region-answers strong {
+  width: 100%;
+}
+.verify-region-answers button[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+}

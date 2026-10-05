@@ -44,7 +44,12 @@ export function completedReviewZip(
       c.charCodeAt(0),
     );
     files.push({ name: file, bytes });
-    return { id: frame.id, provenance: frame.provenance, file };
+    return {
+      id: frame.id,
+      provenance: frame.provenance,
+      file,
+      ...(frame.regionReview ? { regionReview: frame.regionReview } : {}),
+    };
   });
   const manifest = {
     schema: 1,

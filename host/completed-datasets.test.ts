@@ -38,13 +38,55 @@ const upload = (zip: Uint8Array) => ({
   zipSha256: digest(zip),
   zipBase64: Buffer.from(zip).toString("base64"),
 });
-async function fixture(nested = false) {
+test("regional ZIP roundtrip preserves prompts and skips, rejects changed immutable geometry", async () => {
+  const f = await fixture(false, true);
+  try {
+    const receipt = await f.store.accept(upload(f.zip));
+    const name = `${receipt.packetId}.${receipt.reviewerId}`;
+    const result = await f.store.inspect(name);
+    expect(result.bundle.frames[0].regionReview).toEqual(
+      f.original.frames[0].regionReview,
+    );
+    expect(result.bundle.annotations[0].labels.regionAnswers).toEqual([
+      { regionId: "candidate-1", classification: "skipped" },
+    ]);
+    expect(result.bundle.annotations).toEqual(f.bundle.annotations);
+    const changed = structuredClone(f.bundle);
+    changed.frames[0].regionReview!.regions[0].x += 0.01;
+    await expect(
+      f.store.accept(upload(completedReviewZip(changed, f.state))),
+    ).rejects.toThrow();
+    expect((await f.store.inspect(name)).bundle.frames[0].regionReview).toEqual(
+      f.original.frames[0].regionReview,
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+async function fixture(nested = false, regional = false) {
   const root = await mkdtemp(join(tmpdir(), "101-dataset-")),
     base = nested ? join(root, "bot", "verification") : root,
     inbox = new ReviewInbox(join(base, "inbox"));
   const original = verificationBundleSchema.parse(
     JSON.parse(await readFile("tests/fixtures/verification.json", "utf8")),
   );
+  if (regional)
+    original.frames[0].regionReview = {
+      schema: 1,
+      coverage: "partial_candidates",
+      coordinateSpace: "normalized_original_image",
+      imageSha256: original.frames[0].provenance.imageSha256,
+      regions: [
+        {
+          id: "candidate-1",
+          x: 0.2,
+          y: 0.3,
+          width: 0.1,
+          height: 0.1,
+          selectionReason: "unresolved_candidate",
+        },
+      ],
+    };
   const packet = await inbox.enqueue(original);
   let bundle = original;
   for (const frame of original.frames) {
@@ -55,6 +97,10 @@ async function fixture(nested = false) {
       )!;
     labels.minions.ally = { certainty: "counted", value: 0, color: "blue" };
     labels.garen = "visible";
+    if (frame.regionReview)
+      labels.regionAnswers = [
+        { regionId: "candidate-1", classification: "skipped" },
+      ];
     labels.localization = {
       schema: 1,
       coordinateSpace: "normalized_original_image",

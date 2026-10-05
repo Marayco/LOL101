@@ -48,6 +48,8 @@ const manifestSchema = z
             provenance:
               verificationBundleSchema.shape.frames.element.shape.provenance,
             file: z.string().regex(/^stills\/frame-\d{3}\.(jpg|png)$/),
+            regionReview:
+              verificationBundleSchema.shape.frames.element.shape.regionReview,
           })
           .strict(),
       )
@@ -212,6 +214,7 @@ export class CompletedDatasets {
             provenance: f.provenance,
             image: `data:image/${f.file.endsWith("png") ? "png" : "jpeg"};base64,${image.toString("base64")}`,
             clip: original!.frames[i]?.clip,
+            regionReview: f.regionReview,
           };
         }),
         annotations: manifest.annotations,
@@ -246,6 +249,8 @@ export class CompletedDatasets {
         (f, i) =>
           f.id !== bundle.frames[i].id ||
           f.image !== bundle.frames[i].image ||
+          JSON.stringify(f.regionReview) !==
+            JSON.stringify(bundle.frames[i].regionReview) ||
           JSON.stringify(f.provenance) !==
             JSON.stringify(bundle.frames[i].provenance),
       )

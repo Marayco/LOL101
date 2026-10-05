@@ -47,12 +47,20 @@ async function readReceipt(root: string, name: string) {
 function labelScope(bundle: VerificationBundle) {
   const countedFrames = { ally: 0, enemy: 0, unassigned: 0 },
     pointAnchorRecords: Record<string, number> = {};
+  const selectedRegionAnswers: Record<string, number> = {};
+  let selectedRegionFrames = 0;
   let latestPointSets = 0,
     partialOrUnspecifiedPointSets = 0,
     rawTemporalHistoryValues = 0,
     explicitReviewedTemporalHistoryValues = 0;
   for (const f of bundle.frames) {
     const a = latestAnnotation(bundle, f.id)!;
+    if (f.regionReview) {
+      selectedRegionFrames++;
+      for (const answer of a.labels.regionAnswers ?? [])
+        selectedRegionAnswers[answer.classification] =
+          (selectedRegionAnswers[answer.classification] ?? 0) + 1;
+    }
     for (const team of ["ally", "enemy", "unassigned"] as const)
       if (a.labels.minions[team].certainty === "counted") countedFrames[team]++;
     const location = a.labels.localization;
@@ -80,6 +88,10 @@ function labelScope(bundle: VerificationBundle) {
     pointAnchorRecords,
     rawTemporalHistoryValues,
     explicitReviewedTemporalHistoryValues,
+    selectedRegionFrames,
+    selectedRegionAnswers,
+    regionalInterpretation:
+      "Selected candidates only; classification does not label box bounds, whole-image counts, anchors or unmarked areas. Skipped and obscured/multiple/unsure answers are not negatives.",
     interpretation:
       "Anchor records are not object counts; unmarked/unspecified points do not imply absence. Counts remain independent. Historical temporal values need explicit clip-review metadata.",
   };
