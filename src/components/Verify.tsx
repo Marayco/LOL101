@@ -114,6 +114,10 @@ const historyStatus = (b: BatchSummary) =>
           ? "Pending Mac confirmation"
           : "Completed locally · no server batch";
 export function Verify() {
+  const [regionSelection, setRegionSelection] = useState<{
+    frameKey: string;
+    id: string;
+  }>();
   const deliveryBridge = window.desktop101?.reviewDelivery;
   const [delivery, setDelivery] = useState<ReviewDeliveryStatus>();
   useEffect(() => {
@@ -443,6 +447,17 @@ export function Verify() {
     reviewed = bundle ? savedFrameCount(bundle) : 0,
     colors = bundle && confirmedTeamColors(bundle),
     current = batches.find((r) => r.id === bundle?.id);
+  const regionFrameKey = `${bundle?.id}:${frame?.id}`;
+  const activeRegionId =
+    frame?.regionReview?.regions.find(
+      (r) =>
+        regionSelection?.frameKey === regionFrameKey &&
+        r.id === regionSelection.id,
+    )?.id ??
+    frame?.regionReview?.regions.find(
+      (r) => !labels.regionAnswers?.some((a) => a.regionId === r.id),
+    )?.id ??
+    frame?.regionReview?.regions[0]?.id;
   function checkpoint(value: VerificationLabels) {
     if (!bundle || !frame || current?.acceptedElsewhere) return;
     const changed =
@@ -821,7 +836,7 @@ export function Verify() {
           <p>
             {bundle
               ? frame?.regionReview
-                ? "Classify the marked regions, then save. Skip any region you cannot judge."
+                ? "Classify one pointed target at a time, then save. Skip a target you cannot judge."
                 : "Label this still. Save your answer, then move to the next unreviewed frame."
               : "New batches arrive from your Mac. Completed work stays locked in history."}
           </p>
@@ -1188,7 +1203,7 @@ export function Verify() {
                   Boolean(current?.acceptedElsewhere)
                     ? "Saved image · read only"
                     : frame.regionReview
-                      ? "Review selected regions"
+                      ? "Review marked targets"
                       : "Label THIS image"}
                 </strong>
                 <span>
@@ -1199,6 +1214,7 @@ export function Verify() {
               <VerifyPoints
                 key={frame.id}
                 frame={frame}
+                activeRegionId={activeRegionId}
                 value={labels.localization}
                 disabled={
                   busy ||
@@ -1231,15 +1247,23 @@ export function Verify() {
               {frame.regionReview ? (
                 <VerifyRegions
                   frame={frame}
+                  activeRegionId={activeRegionId!}
+                  onSelectRegion={(id) =>
+                    setRegionSelection({ frameKey: regionFrameKey, id })
+                  }
                   value={labels.regionAnswers}
                   disabled={
                     busy ||
                     current?.state.phase === "completed" ||
                     Boolean(current?.acceptedElsewhere)
                   }
-                  onChange={(regionAnswers) =>
-                    edit({ regionAnswers }, ["regionAnswers"])
-                  }
+                  onChange={(regionAnswers) => {
+                    setRegionSelection({
+                      frameKey: regionFrameKey,
+                      id: activeRegionId!,
+                    });
+                    edit({ regionAnswers }, ["regionAnswers"]);
+                  }}
                 />
               ) : (
                 <fieldset

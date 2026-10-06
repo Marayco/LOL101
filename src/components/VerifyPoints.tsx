@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { imagePoint } from "../../shared/verification-geometry";
+import { regionTarget } from "../../shared/region-target";
 import type {
   Localization,
   VerificationBundle,
@@ -20,11 +21,13 @@ export function VerifyPoints({
   value,
   disabled,
   onChange,
+  activeRegionId,
 }: {
   frame: VerificationBundle["frames"][number];
   value?: Localization;
   disabled: boolean;
   onChange: (value: Localization | undefined) => void;
+  activeRegionId?: string;
 }) {
   const image = useRef<HTMLImageElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -266,7 +269,7 @@ export function VerifyPoints({
             draggable={false}
             style={{
               cursor:
-                zoom > 1
+                frame.regionReview || zoom > 1
                   ? "default"
                   : marking && !disabled
                     ? "crosshair"
@@ -279,21 +282,47 @@ export function VerifyPoints({
               viewBox="0 0 1000 1000"
               preserveAspectRatio="none"
               aria-label="Selected candidate regions"
+              data-image-sha256={frame.regionReview.imageSha256}
             >
               {frame.regionReview.regions.map((r, i) => {
                 const x = r.x * 1000,
                   y = r.y * 1000,
                   w = r.width * 1000,
                   h = r.height * 1000;
-                const startY = y >= 50 ? y - 40 : y + h + 40;
-                const endY = y >= 50 ? y : y + h;
+                const target = regionTarget(r);
+                const active =
+                  r.id ===
+                  (activeRegionId ?? frame.regionReview!.regions[0].id);
+                const startY = target.startY * 1000;
+                const endY = target.y * 1000;
                 const direction = endY > startY ? -1 : 1;
                 return (
-                  <g key={r.id} data-region-id={r.id}>
-                    <rect x={x} y={y} width={w} height={h} />
-                    <path
-                      d={`M ${x + w / 2} ${startY} L ${x + w / 2} ${endY} M ${x + w / 2 - 8} ${endY + direction * 12} L ${x + w / 2} ${endY} L ${x + w / 2 + 8} ${endY + direction * 12}`}
+                  <g
+                    key={r.id}
+                    data-region-id={r.id}
+                    data-active={active}
+                    opacity={active ? 1 : 0.35}
+                  >
+                    <rect
+                      x={x}
+                      y={y}
+                      width={w}
+                      height={h}
+                      strokeDasharray="5 5"
                     />
+                    {active && (
+                      <>
+                        <path
+                          d={`M ${x + w / 2} ${startY} L ${x + w / 2} ${endY} M ${x + w / 2 - 8} ${endY + direction * 12} L ${x + w / 2} ${endY} L ${x + w / 2 + 8} ${endY + direction * 12}`}
+                        />
+                        <circle
+                          className="verify-region-target"
+                          cx={target.x * 1000}
+                          cy={endY}
+                          r="6"
+                        />
+                      </>
+                    )}
                     <text
                       x={x + w / 2 + 12}
                       y={startY}
@@ -302,7 +331,7 @@ export function VerifyPoints({
                       strokeWidth="2"
                       paintOrder="stroke"
                     >
-                      {i + 1}
+                      {active ? `Target ${i + 1}` : i + 1}
                     </text>
                   </g>
                 );

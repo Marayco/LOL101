@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { selectedRegionReview } from "../shared/region-review";
 import { verificationBundleSchema } from "../shared/verification";
 test.use({ deviceScaleFactor: 2 });
@@ -9,6 +10,11 @@ test("neutral regional review survives draft reload, zoom, explicit skip, lock a
   const source = verificationBundleSchema.parse(
     JSON.parse(await readFile("tests/fixtures/verification.json", "utf8")),
   );
+  const multi = await readFile("tests/fixtures/regional-multi-minion.png");
+  const hash = createHash("sha256").update(multi).digest("hex");
+  source.frames[0].image = `data:image/png;base64,${multi.toString("base64")}`;
+  source.frames[0].provenance.imageSha256 = hash;
+  source.frames[0].provenance.sourceSha256 = hash;
   const bundle = selectedRegionReview(source, {
     id: "regional-browser-fixture",
     title: "Selected regions",
@@ -125,6 +131,25 @@ test("neutral regional review survives draft reload, zoom, explicit skip, lock a
     expect(Math.abs(b.x - i.x - i.width * 0.2)).toBeLessThan(1.1);
     expect(Math.abs(b.y - i.y - i.height * 0.3)).toBeLessThan(1.1);
     expect(Math.abs(b.width - i.width * 0.1)).toBeLessThan(2.1);
+    const marker = (await page
+      .locator('[data-region-id="candidate-1"] circle')
+      .boundingBox())!;
+    expect(
+      Math.abs(marker.x + marker.width / 2 - i.x - i.width * 0.25),
+    ).toBeLessThan(1.1);
+    expect(
+      Math.abs(marker.y + marker.height / 2 - i.y - i.height * 0.3),
+    ).toBeLessThan(1.1);
+    await expect(
+      page.locator('[data-region-id="candidate-1"]'),
+    ).toHaveAttribute("data-active", "true");
+    await expect(
+      page.locator('[data-region-id="candidate-2"] path'),
+    ).toHaveCount(0);
+    await expect(page.locator(".verify-region-overlay")).toHaveAttribute(
+      "data-image-sha256",
+      hash,
+    );
   }
   await aligned();
   const viewport = page.locator(".verify-image-viewport");
@@ -154,18 +179,26 @@ test("neutral regional review survives draft reload, zoom, explicit skip, lock a
   ).toHaveCount(0);
   await aligned();
   await page.getByRole("button", { name: "Fit image", exact: true }).click();
+  await expect(
+    page.getByText(/several minions in the box is fine/i),
+  ).toBeVisible();
+  await expect(image).toHaveCSS("cursor", "default");
+  await page.screenshot({
+    path: testInfo.outputPath("focused-regional-target.png"),
+    fullPage: true,
+  });
   await page
     .getByRole("group", { name: "Region 1", exact: true })
-    .getByRole("button", { name: "Obscured / multiple / unsure", exact: true })
+    .getByRole("button", { name: "Enemy minion", exact: true })
     .click();
   await contrast();
-  await buttons.nth(3).hover();
+  await buttons.nth(1).hover();
   await contrast();
-  await buttons.nth(3).focus();
+  await buttons.nth(1).focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Shift+Tab");
-  await expect(buttons.nth(3)).toBeFocused();
-  await expect(buttons.nth(3)).toHaveCSS("outline-style", "solid");
+  await expect(buttons.nth(1)).toBeFocused();
+  await expect(buttons.nth(1)).toHaveCSS("outline-style", "solid");
   await page
     .locator(".verify-region-answers")
     .first()
@@ -196,21 +229,36 @@ test("neutral regional review survives draft reload, zoom, explicit skip, lock a
     JSON.parse(await readFile((await (await partialDownload).path())!, "utf8")),
   );
   expect(partial.annotations[0].labels.regionAnswers).toEqual([
-    { regionId: "candidate-1", classification: "obscured_multiple_unsure" },
+    { regionId: "candidate-1", classification: "enemy_minion" },
   ]);
   await page
     .locator(".verify-recovery")
     .evaluate((e: HTMLDetailsElement) => (e.open = false));
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Target 1 · Answered", exact: true })
+    .click();
   await expect(
     page
       .getByRole("group", { name: "Region 1", exact: true })
       .getByRole("button", {
-        name: "Obscured / multiple / unsure",
+        name: "Enemy minion",
         exact: true,
       }),
   ).toHaveAttribute("aria-pressed", "true");
+  await page
+    .getByRole("button", { name: "Target 2 · Unanswered", exact: true })
+    .click();
+  await expect(
+    page.getByRole("group", { name: "Region 1", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.locator('[data-region-id="candidate-2"] circle'),
+  ).toHaveCount(1);
+  await expect(page.locator('[data-region-id="candidate-1"] path')).toHaveCount(
+    0,
+  );
   await page
     .getByRole("group", { name: "Region 2", exact: true })
     .getByRole("button", { name: "Skip this region", exact: true })
@@ -231,7 +279,7 @@ test("neutral regional review survives draft reload, zoom, explicit skip, lock a
   );
   expect(saved.frames[0].regionReview).toEqual(bundle.frames[0].regionReview);
   expect(saved.annotations[0].labels.regionAnswers).toEqual([
-    { regionId: "candidate-1", classification: "obscured_multiple_unsure" },
+    { regionId: "candidate-1", classification: "enemy_minion" },
     { regionId: "candidate-2", classification: "skipped" },
   ]);
   expect(saved.annotations[0].labels.minions.ally.value).toBeNull();

@@ -796,6 +796,7 @@
   overflow: visible;
 }
 .verify-region-overlay rect,
+.verify-region-overlay circle,
 .verify-region-overlay path {
   fill: none;
   stroke: white;
@@ -811,6 +812,29 @@
   flex-wrap: wrap;
   gap: 0.5rem;
   margin: 1rem 0;
+}
+.verify-region-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.verify-region-targets button {
+  padding: 9px 12px;
+  border: 1px solid #8398aa;
+  border-radius: 6px;
+  background: #263442;
+  color: #f0f4f8;
+  font: inherit;
+  cursor: pointer;
+}
+.verify-region-targets button[aria-pressed="true"] {
+  background: #d5ed85;
+  color: #101820;
+}
+.verify-region-targets button:focus-visible {
+  outline: 2px solid #f0f4f8;
+  outline-offset: 3px;
 }
 .verify-region-answers strong {
   width: 100%;
