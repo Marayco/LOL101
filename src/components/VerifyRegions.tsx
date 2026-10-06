@@ -90,7 +90,12 @@ export function VerifyRegions({
                   aria-label={`Target ${i + 1} optional detail`}
                 >
                   <strong>{details.question} (optional)</strong>
-                  <p>Choose a detail if it fits, or keep the general answer.</p>
+                  <p>
+                    {answer?.classification === "friendly_minion" ||
+                    answer?.classification === "enemy_minion"
+                      ? "Choose only from the pointed unit's visible appearance. Use type unclear or keep the general answer when it is hidden or too small."
+                      : "Choose a detail if it fits, or keep the general answer."}
+                  </p>
                   {details.choices.map(([detail, label]) => (
                     <button
                       type="button"

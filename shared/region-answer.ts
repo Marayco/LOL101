@@ -21,6 +21,12 @@ const unsureDetails = [
   ["minion_team_unclear", "Minion team unclear"],
   ["too_small_blurry", "Too small / blurry"],
 ] as const;
+const minionDetails = [
+  ["minion_caster", "Caster minion"],
+  ["minion_melee", "Melee minion (normal)"],
+  ["minion_cannon_siege", "Cannon / siege minion"],
+  ["minion_type_unclear", "Minion type unclear"],
+] as const;
 
 const regionClassificationSchema = z.enum(
   regionClassificationChoices.map(([classification]) => classification),
@@ -28,12 +34,18 @@ const regionClassificationSchema = z.enum(
 const regionDetailSchema = z.enum([
   ...notMinionDetails.map(([detail]) => detail),
   ...unsureDetails.map(([detail]) => detail),
+  ...minionDetails.map(([detail]) => detail),
 ]);
 export type RegionClassification = z.infer<typeof regionClassificationSchema>;
 export type RegionDetail = z.infer<typeof regionDetailSchema>;
 
 /** Optional human context about the pointed target, never a count or a box. */
 export function regionDetailGroup(classification: RegionClassification) {
+  if (classification === "friendly_minion" || classification === "enemy_minion")
+    return {
+      question: "Which minion type is at the marker?",
+      choices: minionDetails,
+    };
   if (classification === "not_minion")
     return { question: "What is at the marker?", choices: notMinionDetails };
   if (classification === "obscured_multiple_unsure")

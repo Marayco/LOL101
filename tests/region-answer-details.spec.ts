@@ -275,7 +275,11 @@ test("focused details preserve generic history and round-trip draft, partial imp
   await page
     .getByRole("button", { name: "Target 3 · Answered", exact: true })
     .click();
-  await expect(page.locator(".verify-region-details")).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("group", { name: "Target 3 optional detail", exact: true })
+      .getByRole("button", { name: "Keep general answer", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(
     page
       .getByRole("group", { name: "Region 3", exact: true })
@@ -373,7 +377,11 @@ test("focused details preserve generic history and round-trip draft, partial imp
   await page
     .getByRole("button", { name: "Target 3 · Answered", exact: true })
     .click();
-  await expect(page.locator(".verify-region-details")).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("group", { name: "Target 3 optional detail", exact: true })
+      .getByRole("button", { name: "Keep general answer", exact: true }),
+  ).toBeDisabled();
   await expect(
     page
       .getByRole("group", { name: "Region 3", exact: true })
@@ -397,5 +405,143 @@ test("focused details preserve generic history and round-trip draft, partial imp
   await page.screenshot({
     path: testInfo.outputPath("locked-details-compact.png"),
     fullPage: true,
+  });
+});
+
+test("optional minion subtype calibration keeps generic answers and round-trips corrected teams, drafts and locked history", async ({
+  page,
+}, testInfo) => {
+  const source = verificationBundleSchema.parse(
+    JSON.parse(await readFile("tests/fixtures/verification.json", "utf8")),
+  );
+  const frame = source.frames[0];
+  const bundle = selectedRegionReview(source, {
+    id: "regional-minion-types-browser-fixture",
+    title: "Pointed minion types",
+    createdAt: "2026-10-06T06:00:00.000Z",
+    frames: [
+      {
+        frame: frame.id,
+        regionReview: {
+          schema: 1,
+          coverage: "partial_candidates",
+          coordinateSpace: "normalized_original_image",
+          imageSha256: frame.provenance.imageSha256,
+          regions: [
+            {
+              id: "candidate-1",
+              x: 0.2,
+              y: 0.3,
+              width: 0.1,
+              height: 0.1,
+              selectionReason: "unresolved_candidate",
+            },
+            {
+              id: "candidate-2",
+              x: 0.5,
+              y: 0.5,
+              width: 0.1,
+              height: 0.1,
+              selectionReason: "unresolved_candidate",
+            },
+          ],
+        },
+      },
+    ],
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await importReview(page, bundle);
+  const primary = page.getByRole("group", { name: "Region 1", exact: true });
+  const details = page.getByRole("group", {
+    name: "Target 1 optional detail",
+    exact: true,
+  });
+  await primary
+    .getByRole("button", { name: "Enemy minion", exact: true })
+    .click();
+  await expect(details.getByRole("button")).toHaveText([
+    "Caster minion",
+    "Melee minion (normal)",
+    "Cannon / siege minion",
+    "Minion type unclear",
+    "Keep general answer",
+  ]);
+  for (const label of [
+    "Caster minion",
+    "Melee minion (normal)",
+    "Cannon / siege minion",
+    "Minion type unclear",
+  ])
+    await details.getByRole("button", { name: label, exact: true }).click();
+  await details
+    .getByRole("button", { name: "Caster minion", exact: true })
+    .click();
+  await primary
+    .getByRole("button", { name: "Friendly minion", exact: true })
+    .click();
+  await expect(
+    details.getByRole("button", { name: "Caster minion", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await readable(details.getByRole("button"));
+  await page
+    .locator(".verify-layout")
+    .screenshot({ path: testInfo.outputPath("minion-type-choices.png") });
+  await page.reload();
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Target 1 · Answered", exact: true })
+    .click();
+  await expect(
+    details.getByRole("button", { name: "Caster minion", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await details
+    .getByRole("button", { name: "Keep general answer", exact: true })
+    .click();
+  const generic = await exportBackup(page, bundle.id);
+  expect(generic.annotations.at(-1)!.labels.regionAnswers).toEqual([
+    { regionId: "candidate-1", classification: "friendly_minion" },
+  ]);
+  await details
+    .getByRole("button", { name: "Melee minion (normal)", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Target 2 · Unanswered", exact: true })
+    .click();
+  await page
+    .getByRole("group", { name: "Region 2", exact: true })
+    .getByRole("button", { name: "Enemy minion", exact: true })
+    .click();
+  // A generic answer still completes the frame; no subtype is inferred.
+  await page
+    .getByRole("button", { name: "Save & complete batch", exact: true })
+    .click();
+  const completed = await exportBackup(page, bundle.id);
+  expect(completed.annotations.at(-1)!.labels.regionAnswers).toEqual([
+    {
+      regionId: "candidate-1",
+      classification: "friendly_minion",
+      detail: "minion_melee",
+    },
+    { regionId: "candidate-2", classification: "enemy_minion" },
+  ]);
+  expect(completed.frames).toEqual(bundle.frames);
+  const history = page.getByLabel(`Completed batch ${bundle.id}`, {
+    exact: true,
+  });
+  await history
+    .getByRole("button", { name: "View saved frames", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Target 1 · Answered", exact: true })
+    .click();
+  await expect(
+    details.getByRole("button", { name: "Melee minion (normal)", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    details.getByRole("button", { name: "Melee minion (normal)", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".verify-layout").screenshot({
+    path: testInfo.outputPath("minion-type-locked-history.png"),
   });
 });

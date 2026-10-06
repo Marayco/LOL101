@@ -6,6 +6,7 @@ import {
   regionAnswerSchema,
   regionClassificationChoices,
   regionDetailGroup,
+  isRegionDetailAllowed,
   type RegionAnswer,
 } from "./region-answer";
 import { selectedRegionReview } from "./region-review";
@@ -74,7 +75,7 @@ test("all five legacy primary answers remain exact and complete without a detail
   }
 });
 
-test("all nine optional details parse only with their exact primary family", () => {
+test("all optional details parse only with their exact primary family; minion types share both teams", () => {
   let allowed = 0;
   for (const [classification] of regionClassificationChoices) {
     const group = regionDetailGroup(classification);
@@ -85,14 +86,13 @@ test("all nine optional details parse only with their exact primary family", () 
       ).toEqual(answer);
       allowed++;
       for (const [other] of regionClassificationChoices)
-        if (other !== classification)
-          expect(
-            regionAnswerSchema.safeParse({ ...answer, classification: other })
-              .success,
-          ).toBe(false);
+        expect(
+          regionAnswerSchema.safeParse({ ...answer, classification: other })
+            .success,
+        ).toBe(isRegionDetailAllowed(other, detail));
     }
   }
-  expect(allowed).toBe(9);
+  expect(allowed).toBe(17);
   for (const detail of [null, "unknown", "garen_visible", { garen: true }])
     expect(
       regionAnswerSchema.safeParse({
@@ -109,6 +109,32 @@ test("all nine optional details parse only with their exact primary family", () 
       box: {},
     }).success,
   ).toBe(false);
+});
+
+test("human minion subtype is optional, persists across a team correction and clears for non-minions", () => {
+  let answers = chooseRegionClassification(
+    undefined,
+    "candidate-1",
+    "enemy_minion",
+  );
+  const generic = JSON.stringify(answers);
+  for (const [detail] of regionDetailGroup("enemy_minion")!.choices) {
+    const typed = chooseRegionDetail(answers, "candidate-1", detail);
+    expect(regionAnswerSchema.parse(typed[0])).toEqual(typed[0]);
+    expect(
+      chooseRegionClassification(typed, "candidate-1", "friendly_minion")[0],
+    ).toEqual({
+      regionId: "candidate-1",
+      classification: "friendly_minion",
+      detail,
+    });
+    expect(
+      chooseRegionClassification(typed, "candidate-1", "not_minion")[0],
+    ).not.toHaveProperty("detail");
+    expect(JSON.stringify(chooseRegionDetail(typed, "candidate-1"))).toBe(
+      generic,
+    );
+  }
 });
 
 test("repeated primary clicks preserve detail; another primary clears only its incompatible detail", () => {

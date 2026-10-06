@@ -67,7 +67,7 @@ test("regional ZIP roundtrip preserves prompts and skips, rejects changed immuta
     await f.cleanup();
   }
 });
-test("all nine completed regional details survive HTTP admission and exact ZIP reinspection with generic revisions unchanged", async () => {
+test("all completed regional details including both-team minion types survive HTTP admission and exact ZIP reinspection with generic revisions unchanged", async () => {
   const f = await fixture(true, true);
   try {
     const frame = f.bundle.frames[0];
@@ -139,7 +139,7 @@ test("all nine completed regional details survive HTTP admission and exact ZIP r
     expect(audit.acceptedDatasets).toHaveLength(1);
     expect(
       restored.bundle.annotations.slice(f.bundle.annotations.length),
-    ).toHaveLength(9);
+    ).toHaveLength(17);
   } finally {
     await f.cleanup();
   }
@@ -208,7 +208,9 @@ test("HTTP admission rejects unknown/cross-class details and changed details wit
       code: "REVIEW_DATASET_INVALID",
       status: 400,
     });
-    await expect(readdir(f.store.root)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readdir(f.store.root)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     const receipt = await receive(completedReviewZip(bundle, state));
     expect(receipt.annotationsSha256).toBe(state.request!.annotationsSha256);
   } finally {

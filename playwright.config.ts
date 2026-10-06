@@ -1,9 +1,13 @@
 import { defineConfig } from "@playwright/test";
-import { join, resolve } from "node:path";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
-const isolated = Boolean(process.env.ONE01_ISOLATED_E2E);
-const uiPort = isolated ? 5273 : 5173;
-if (isolated) process.env.ONE01_E2E_OPERATOR_URL = "http://127.0.0.1:4275";
+// Browser fixtures always get their own journal/config/review data. Neither a
+// missing flag, the string "0", nor a caller's data root can select the actual
+// Host profile or reuse an existing practice/review service.
+const fixtureRoot = mkdtempSync(join(tmpdir(), "101-e2e-"));
+const uiPort = 5273;
+process.env.ONE01_E2E_OPERATOR_URL = "http://127.0.0.1:4275";
 export default defineConfig({
   testDir: "./tests",
   fullyParallel: false,
@@ -16,18 +20,14 @@ export default defineConfig({
   webServer: {
     command: "npm run demo",
     url: `http://127.0.0.1:${uiPort}`,
-    reuseExistingServer: !isolated,
-    ...(isolated
-      ? {
-          env: {
-            ONE01_DATA_DIR: resolve(join(tmpdir(), `101-e2e-${process.pid}`)),
-            ONE01_DEMO_HOST_PORT: "7543",
-            ONE01_DEMO_PLAYER_PORT: "4274",
-            ONE01_DEMO_OPERATOR_PORT: "4275",
-            ONE01_DEMO_UI_PORT: "5273",
-          },
-        }
-      : {}),
+    reuseExistingServer: false,
+    env: {
+      ONE01_DATA_DIR: fixtureRoot,
+      ONE01_DEMO_HOST_PORT: "7543",
+      ONE01_DEMO_PLAYER_PORT: "4274",
+      ONE01_DEMO_OPERATOR_PORT: "4275",
+      ONE01_DEMO_UI_PORT: "5273",
+    },
   },
   reporter: "list",
 });
