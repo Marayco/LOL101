@@ -1,14 +1,14 @@
+import { Fragment } from "react";
+import {
+  chooseRegionClassification,
+  chooseRegionDetail,
+  regionClassificationChoices,
+  regionDetailGroup,
+} from "../../shared/region-answer";
 import type {
   VerificationBundle,
   VerificationLabels,
 } from "../../shared/verification";
-const choices = [
-  ["friendly_minion", "Friendly minion"],
-  ["enemy_minion", "Enemy minion"],
-  ["not_minion", "Not a minion"],
-  ["obscured_multiple_unsure", "Obscured / multiple / unsure"],
-  ["skipped", "Skip this region"],
-] as const;
 export function VerifyRegions({
   frame,
   value,
@@ -52,39 +52,71 @@ export function VerifyRegions({
           box is context; several minions in the box is fine. Choose unsure only
           if the marker does not identify one object clearly.
         </p>
-        {frame.regionReview?.regions.map((region, i) =>
-          region.id !== activeRegionId ? null : (
-            <div
-              key={region.id}
-              className="verify-region-answers"
-              role="group"
-              aria-label={`Region ${i + 1}`}
-            >
-              <strong>Target {i + 1} · the object at the arrow tip</strong>
-              {choices.map(([classification, label]) => (
-                <button
-                  type="button"
-                  key={classification}
-                  aria-pressed={
-                    value?.some(
-                      (a) =>
-                        a.regionId === region.id &&
-                        a.classification === classification,
-                    ) ?? false
-                  }
-                  onClick={() =>
-                    onChange([
-                      ...(value ?? []).filter((a) => a.regionId !== region.id),
-                      { regionId: region.id, classification },
-                    ])
-                  }
+        {frame.regionReview?.regions.map((region, i) => {
+          if (region.id !== activeRegionId) return null;
+          const answer = value?.find((a) => a.regionId === region.id),
+            details = answer && regionDetailGroup(answer.classification);
+          return (
+            <Fragment key={region.id}>
+              <div
+                className="verify-region-answers"
+                role="group"
+                aria-label={`Region ${i + 1}`}
+              >
+                <strong>Target {i + 1} · the object at the arrow tip</strong>
+                {regionClassificationChoices.map(([classification, label]) => (
+                  <button
+                    type="button"
+                    key={classification}
+                    aria-pressed={answer?.classification === classification}
+                    onClick={() =>
+                      onChange(
+                        chooseRegionClassification(
+                          value,
+                          region.id,
+                          classification,
+                        ),
+                      )
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {details && (
+                <div
+                  className="verify-region-answers verify-region-details"
+                  role="group"
+                  aria-label={`Target ${i + 1} optional detail`}
                 >
-                  {label}
-                </button>
-              ))}
-            </div>
-          ),
-        )}
+                  <strong>{details.question} (optional)</strong>
+                  <p>Choose a detail if it fits, or keep the general answer.</p>
+                  {details.choices.map(([detail, label]) => (
+                    <button
+                      type="button"
+                      key={detail}
+                      aria-pressed={answer?.detail === detail}
+                      onClick={() =>
+                        onChange(chooseRegionDetail(value, region.id, detail))
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    aria-pressed={!answer?.detail}
+                    onClick={() =>
+                      onChange(chooseRegionDetail(value, region.id))
+                    }
+                  >
+                    Keep general answer
+                  </button>
+                </div>
+              )}
+            </Fragment>
+          );
+        })}
         <p className="verify-save-help">
           Answer or explicitly skip every target before saving. These answers do
           not set whole-image counts or location anchors.

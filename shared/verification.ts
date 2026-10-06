@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { regionAnswerSchema } from "./region-answer";
+export { regionAnswerSchema } from "./region-answer";
 
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
 const count = z
@@ -49,18 +51,6 @@ export const regionReviewSchema = z
         message: "Invalid or duplicate candidate region",
       });
   });
-export const regionAnswerSchema = z
-  .object({
-    regionId: z.string().regex(/^[a-z0-9-]{1,40}$/),
-    classification: z.enum([
-      "friendly_minion",
-      "enemy_minion",
-      "not_minion",
-      "obscured_multiple_unsure",
-      "skipped",
-    ]),
-  })
-  .strict();
 export const localizationSchema = z
   .object({
     schema: z.literal(1),

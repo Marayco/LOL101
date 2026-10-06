@@ -839,6 +839,14 @@
 .verify-region-answers strong {
   width: 100%;
 }
+.verify-region-details {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
+.verify-region-details p {
+  width: 100%;
+  margin: 0;
+}
 .verify-region-answers button {
   appearance: none;
   font: inherit;

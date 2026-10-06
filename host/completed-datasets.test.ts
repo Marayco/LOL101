@@ -32,6 +32,10 @@ import { CompletedDatasets } from "./completed-datasets";
 import { ReviewInbox } from "./review-inbox";
 import { ReviewCompletionLog } from "./review-completions";
 import { auditReviewEvidence } from "./review-evidence-audit";
+import {
+  regionClassificationChoices,
+  regionDetailGroup,
+} from "../shared/region-answer";
 const digest = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const upload = (zip: Uint8Array) => ({
   schema: 1,
@@ -59,6 +63,154 @@ test("regional ZIP roundtrip preserves prompts and skips, rejects changed immuta
     expect((await f.store.inspect(name)).bundle.frames[0].regionReview).toEqual(
       f.original.frames[0].regionReview,
     );
+  } finally {
+    await f.cleanup();
+  }
+});
+test("all nine completed regional details survive HTTP admission and exact ZIP reinspection with generic revisions unchanged", async () => {
+  const f = await fixture(true, true);
+  try {
+    const frame = f.bundle.frames[0];
+    let bundle = f.bundle;
+    for (const [classification] of regionClassificationChoices)
+      for (const [detail] of regionDetailGroup(classification)?.choices ?? [])
+        bundle = annotate(
+          bundle,
+          frame.id,
+          {
+            ...f.bundle.annotations[0].labels,
+            regionAnswers: [
+              { regionId: "candidate-1", classification, detail },
+            ],
+          },
+          "2026-10-06T04:00:00.000Z",
+        );
+    const state: BatchState = {
+      ...f.state,
+      lockedAt: "2026-10-06T04:01:00.000Z",
+      request: {
+        ...f.request,
+        completedAt: "2026-10-06T04:01:00.000Z",
+        annotationCount: bundle.annotations.length,
+        annotationsSha256: await annotationDigest(bundle),
+      },
+    };
+    const zip = completedReviewZip(bundle, state);
+    const receipt = await f.store.receive(
+      Object.assign(Readable.from([Buffer.from(JSON.stringify(upload(zip)))]), {
+        headers: {},
+      }) as unknown as IncomingMessage,
+    );
+    const name = `${receipt.packetId}.${receipt.reviewerId}`;
+    const restored = await new CompletedDatasets(
+      f.store.root,
+      f.inbox,
+      f.completions,
+    ).inspect(name);
+    expect(restored.bundle.annotations).toEqual(bundle.annotations);
+    expect(
+      restored.bundle.annotations.slice(0, f.bundle.annotations.length),
+    ).toEqual(f.bundle.annotations);
+    expect(restored.bundle.frames[0].regionReview).toEqual(
+      f.original.frames[0].regionReview,
+    );
+    expect(restored.bundle.frames[0].image).toBe(f.original.frames[0].image);
+    expect(restored.bundle.frames[0].provenance).toEqual(
+      f.original.frames[0].provenance,
+    );
+    expect(restored.bundle.annotations.at(-1)!.labels.regionAnswers).toEqual([
+      {
+        regionId: "candidate-1",
+        classification: "obscured_multiple_unsure",
+        detail: "too_small_blurry",
+      },
+    ]);
+    expect(await annotationDigest(restored.bundle)).toBe(
+      state.request!.annotationsSha256,
+    );
+    expect(
+      await readFile(join(f.store.root, name, "completed-review.zip")),
+    ).toEqual(Buffer.from(zip));
+    expect(Buffer.from(completedReviewZip(restored.bundle, state))).toEqual(
+      Buffer.from(zip),
+    );
+    const audit = await auditReviewEvidence(f.root);
+    expect(audit.invalidDatasets).toEqual([]);
+    expect(audit.acceptedDatasets).toHaveLength(1);
+    expect(
+      restored.bundle.annotations.slice(f.bundle.annotations.length),
+    ).toHaveLength(9);
+  } finally {
+    await f.cleanup();
+  }
+});
+test("HTTP admission rejects unknown/cross-class details and changed details with a stale annotation digest", async () => {
+  const f = await fixture(true, true);
+  try {
+    const bundle = annotate(
+      f.bundle,
+      f.bundle.frames[0].id,
+      {
+        ...f.bundle.annotations[0].labels,
+        regionAnswers: [
+          {
+            regionId: "candidate-1",
+            classification: "not_minion",
+            detail: "garen",
+          },
+        ],
+      },
+      "2026-10-06T04:00:00.000Z",
+    );
+    const state: BatchState = {
+      ...f.state,
+      request: {
+        ...f.request,
+        annotationCount: bundle.annotations.length,
+        annotationsSha256: await annotationDigest(bundle),
+      },
+    };
+    const receive = (zip: Uint8Array) =>
+      f.store.receive(
+        Object.assign(
+          Readable.from([Buffer.from(JSON.stringify(upload(zip)))]),
+          { headers: {} },
+        ) as unknown as IncomingMessage,
+      );
+    for (const detail of ["target_covered", "unknown_detail"]) {
+      const invalid = structuredClone(bundle);
+      (
+        invalid.annotations.at(-1)!.labels.regionAnswers![0] as {
+          detail: string;
+        }
+      ).detail = detail;
+      // Bypass authoring-side validation to construct a CRC-valid hostile upload.
+      // Restore the parser before HTTP admission: the receiver must revalidate it.
+      const parse = vi
+        .spyOn(verificationBundleSchema, "parse")
+        .mockReturnValue(invalid);
+      let zip: Uint8Array;
+      try {
+        zip = completedReviewZip(invalid, state);
+      } finally {
+        parse.mockRestore();
+      }
+      await expect(receive(zip!)).rejects.toMatchObject({
+        code: "REVIEW_DATASET_INVALID",
+        status: 400,
+      });
+    }
+    const changed = structuredClone(bundle);
+    changed.annotations.at(-1)!.labels.regionAnswers![0].detail = "vex";
+    await expect(
+      receive(completedReviewZip(changed, state)),
+    ).rejects.toMatchObject({
+      code: "REVIEW_DATASET_INVALID",
+      status: 400,
+    });
+    await expect(readdir(f.store.root)).rejects.toMatchObject({ code: "ENOENT" });
+    const receipt = await receive(completedReviewZip(bundle, state));
+    expect(receipt.annotationsSha256).toBe(state.request!.annotationsSha256);
   } finally {
     await f.cleanup();
   }
