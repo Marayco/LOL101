@@ -24,7 +24,7 @@ test("completed ZIP independently decodes all original stills and answers, witho
   const zip = completedReviewZip(b, state);
   const result = JSON.parse(
     execFileSync(
-      "python3",
+      process.env.ONE01_BOT_PYTHON ?? (process.platform === "win32" ? "python" : "python3"),
       [
         "-c",
         `import io,sys,zipfile,json,hashlib

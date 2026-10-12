@@ -407,11 +407,15 @@ export class CompletedDatasets {
         "receipt.json",
         Buffer.from(JSON.stringify(receipt)),
       );
-      const prepared = await open(temp, constants.O_RDONLY);
-      try {
-        await prepared.sync();
-      } finally {
-        await prepared.close();
+      // Each file is flushed above. Windows cannot fsync a directory handle;
+      // retain the additional directory durability barrier on POSIX hosts.
+      if (process.platform !== "win32") {
+        const prepared = await open(temp, constants.O_RDONLY);
+        try {
+          await prepared.sync();
+        } finally {
+          await prepared.close();
+        }
       }
       // Publish the complete pair together; rename cannot replace a nonempty dataset.
       try {
@@ -424,11 +428,13 @@ export class CompletedDatasets {
         )
           throw e;
       }
-      const directory = await open(this.root, constants.O_RDONLY);
-      try {
-        await directory.sync();
-      } finally {
-        await directory.close();
+      if (process.platform !== "win32") {
+        const directory = await open(this.root, constants.O_RDONLY);
+        try {
+          await directory.sync();
+        } finally {
+          await directory.close();
+        }
       }
       return await existing();
     } finally {

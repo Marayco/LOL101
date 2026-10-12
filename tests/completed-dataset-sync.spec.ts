@@ -271,6 +271,8 @@ test("explicit completed ZIP sync reaches pinned Host, survives lost acceptance/
     });
     expect(unauthorized.status).toBe(403);
   } finally {
+    // End the app's polling requests before waiting for its fixture gateway.
+    await page.close();
     await new Promise<void>((done) => gateway.server.close(() => done()));
     await new Promise<void>((done) => server.close(() => done()));
     await rm(root, { recursive: true, force: true });

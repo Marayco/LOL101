@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { expect, test } from "vitest";
 
 test("browser config creates a unique isolated fixture root and fixed loopback ports regardless of flags or inherited real-profile paths", () => {
@@ -44,7 +45,8 @@ test("browser config creates a unique isolated fixture root and fixed loopback p
       });
       const root = result.server.env.ONE01_DATA_DIR as string;
       expect(root).not.toBe(env.ONE01_DATA_DIR);
-      expect(root).toMatch(/\/101-e2e-[^/]+$/);
+      expect(dirname(root)).toBe(tmpdir());
+      expect(basename(root)).toMatch(/^101-e2e-[^/\\]+$/);
       expect(roots).not.toContain(root);
       roots.push(root);
     }

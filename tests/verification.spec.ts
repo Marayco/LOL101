@@ -806,6 +806,9 @@ test("compact counts fit low-height Windows views and preserve explicit saved un
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
+  // Save advances to the next unreviewed frame. Reopen the saved frame before
+  // checking persistence instead of comparing its answer with the next default.
+  await page.getByRole("button", { name: "Frame 1, saved", exact: true }).click();
   await page
     .locator(".verify-extra-count")
     .evaluate((e: HTMLDetailsElement) => (e.open = true));

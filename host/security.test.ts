@@ -1263,7 +1263,7 @@ it("delivers Python-finalized packet bytes and provenance through both private g
   writeFileSync(join(source, "summary.json"), "{}");
   writeFileSync(join(source, "shadow-config.json"), '{"enabled":false}');
   const inbox = new ReviewInbox(join(root, "bot/verification/inbox"));
-  const run = () => JSON.parse(execFileSync("python3", ["-c",
+  const run = () => JSON.parse(execFileSync(process.env.ONE01_BOT_PYTHON ?? (process.platform === "win32" ? "python" : "python3"), ["-c",
     "import sys,json;sys.path.insert(0,'host/bot');from review_packets import queue_run_review;print(json.dumps(queue_run_review(sys.argv[1],base=sys.argv[2],destination=sys.argv[3])))",
     source, base, inbox.root], { encoding: "utf8" }));
   expect(run()).toMatchObject({ status: "queued", frames: 1 });

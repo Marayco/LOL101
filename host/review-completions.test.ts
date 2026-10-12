@@ -73,7 +73,7 @@ it("refuses a symlink completion directory", async () => {
     );
     const packet = await inbox.enqueue(fixture);
     await mkdir(join(root, "outside"));
-    await symlink(join(root, "outside"), join(root, "completions"));
+    await symlink(join(root, "outside"), join(root, "completions"), process.platform === "win32" ? "junction" : "dir");
     await expect(
       new ReviewCompletionLog(join(root, "completions"), inbox).record({
         schema: 1,

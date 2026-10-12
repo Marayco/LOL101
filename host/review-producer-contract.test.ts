@@ -35,7 +35,7 @@ result=queue_run_review(source,base=root/'runs',destination=root/'inbox')
 print(json.dumps(result))
 `;
       const result = JSON.parse(
-        execFileSync("python3", ["-c", code, root, kind], {
+        execFileSync(process.env.ONE01_BOT_PYTHON ?? (process.platform === "win32" ? "python" : "python3"), ["-c", code, root, kind], {
           encoding: "utf8",
           timeout: 5000,
         }),

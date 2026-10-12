@@ -503,7 +503,7 @@ test("refuses symlink storage and bounded inventory without accepting a dataset"
   const f = await fixture();
   try {
     await mkdir(join(f.root, "outside"));
-    await symlink(join(f.root, "outside"), f.store.root);
+    await symlink(join(f.root, "outside"), f.store.root, process.platform === "win32" ? "junction" : "dir");
     await expect(f.store.accept(upload(f.zip))).rejects.toThrow(
       "Private dataset directory",
     );
