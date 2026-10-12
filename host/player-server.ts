@@ -12,7 +12,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve, extname } from "node:path";
 import { z } from "zod";
-import { botProgressSchema } from "../shared/bot-progress";
+import { publicBotProgress } from "./bot-progress";
 import { remoteCall, validatePairing, type Pairing } from "./security";
 import { makePairing, localRoot, writePrivate } from "./config";
 import { body, json, jsonText, failure, withinRoot } from "./http";
@@ -839,7 +839,7 @@ export async function createPlayerServer(
               );
             json(
               res,
-              botProgressSchema.parse(JSON.parse(await readFile(file, "utf8"))),
+              publicBotProgress(JSON.parse(await readFile(file, "utf8"))),
             );
             return;
           }

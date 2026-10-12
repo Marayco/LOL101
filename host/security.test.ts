@@ -15,6 +15,8 @@ import type { DiagnosticEvent } from "../shared/diagnostics";
 import { ProtocolError } from "../shared/protocol";
 import type { HostEngine } from "./engine";
 import { nativeStatusPackets } from "./bot/fixtures/status-packets";
+import { execFileSync } from "node:child_process";
+import { botProgressSchema } from "../shared/bot-progress";
 let server: Server, pair: Pairing, root: string;
 let hostEngine: HostEngine;
 beforeAll(async () => {
@@ -158,6 +160,80 @@ it("keeps Vex history on the Mac operator loopback and validates its contents", 
     await Promise.all([operator,player].map(g=>new Promise<void>(r=>g.server.close(()=>r()))));
   }
 });
+it("serializes actual Python progress through the operator gateway without inventing scores or exporting local readback", async () => {
+  const { createPlayerServer } = await import("./player-server");
+  const dataDir = join(root, "python-progress");
+  mkdirSync(join(dataDir, "bot"), { recursive: true });
+  const file = join(dataDir, "bot/progress.json");
+  const histories = JSON.parse(execFileSync(
+    process.env.ONE01_BOT_PYTHON ?? (process.platform === "win32" ? "python" : "python3"),
+    ["-c", `import sys,json,tempfile
+sys.path.insert(0,'host/bot')
+from progress import Progress
+from scores import observation
+snapshots=[]
+with tempfile.TemporaryDirectory() as d:
+ p=Progress(d);p.begin({'gameId':101},'Garen',True)
+ def keep(stage): snapshots.append({'stage':stage,'history':json.loads(p.file.read_text())})
+ keep('started')
+ w={'game_time':30,'health':1,'gold':0,'cs':None,'kills':None,'deaths':0,'assists':0,
+    'score_readback':observation({'creepScore':0,'kills':None,'deaths':0,'assists':0},30,1,1.01,0)}
+ p.sample(w);keep('unknown')
+ w.update(game_time=60,cs=5,kills=0,score_readback=observation({'creepScore':5,'kills':0,'deaths':0,'assists':0},60,2,2.01,0))
+ p.sample(w);keep('known')
+ p.finish();keep('interrupted')
+ p.end_stats({'gameId':101,'gameLength':600,'localPlayer':{'championId':711,'isLocalPlayer':True,'stats':{
+   'CHAMPIONS_KILLED':2,'NUM_DEATHS':1,'ASSISTS':0,'MINIONS_KILLED':42,'TOTAL_DAMAGE_DEALT_TO_CHAMPIONS':2000,'GOLD_EARNED':3000,'WIN':1}}})
+ keep('completed')
+ p=Progress(d+'/legacy');p.begin({'gameId':102},'Garen',True)
+ p.sample({'game_time':30,'health':1,'gold':0,'cs':0,'kills':0,'deaths':0,'assists':0});keep('legacy')
+print(json.dumps(snapshots))`],
+    { encoding: "utf8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } },
+  ));
+  const operator = await createPlayerServer("Bot Host", 0, false, pair.url, { dataDir });
+  const player = await createPlayerServer("Player", 0, false, undefined, { dataDir });
+  const url = (g: typeof operator) => `http://127.0.0.1:${(g.server.address() as any).port}/api/bot/progress`;
+  const headers = { "X-101-Client": "protocol-v1" };
+  try {
+    expect((await fetch(url(player), { headers })).status).toBe(403);
+    for (const { stage, history } of histories) {
+      const bytes = JSON.stringify(history);
+      writeFileSync(file, bytes);
+      const response = await fetch(url(operator), { headers });
+      expect(response.status, stage).toBe(200);
+      const summary = botProgressSchema.parse(await response.json());
+      expect(summary.matches[0].cs, stage).toBe(history.matches[0].cs);
+      expect(summary.matches[0].kills, stage).toBe(history.matches[0].kills);
+      expect(summary.matches[0].status, stage).toBe(history.matches[0].status);
+      expect(JSON.stringify(summary)).not.toContain("scoreReadback");
+      expect(readFileSync(file, "utf8")).toBe(bytes);
+      if (stage === "started") {
+        expect(summary.matches[0]).toMatchObject({ kills: null, deaths: null, assists: null, cs: null, samples: [] });
+      } else if (stage === "unknown") {
+        expect(summary.matches[0].samples[0]).toMatchObject({ kills: null, deaths: 0, cs: null });
+        expect(history.matches[0].samples[0].scoreReadback.mappedOwnScores.cs).toBe(0);
+      } else if (stage === "completed") {
+        expect(summary.matches[0]).toMatchObject({ cs: 42, kills: 2, deaths: 1, assists: 0, damageToChampions: 2000, goldEarned: 3000, result: "win" });
+      } else if (stage === "legacy") {
+        expect(summary.matches[0].samples[0]).toMatchObject({ kills: 0, deaths: 0, cs: 0 });
+      }
+    }
+    const history = histories.find((v: any) => v.stage === "unknown").history;
+    // A diagnostic field is local-only even if it acquires private data later.
+    history.matches[0].samples[0].scoreReadback.riotId = "NeverExport#101";
+    writeFileSync(file, JSON.stringify(history));
+    const privateReadback = await fetch(url(operator), { headers });
+    expect(privateReadback.status).toBe(200);
+    expect(await privateReadback.text()).not.toContain("NeverExport");
+    history.matches[0].samples[0].password = "UnexpectedFieldMustFail";
+    writeFileSync(file, JSON.stringify(history));
+    const rejected = await fetch(url(operator), { headers });
+    expect(rejected.ok).toBe(false);
+    expect(await rejected.text()).not.toContain("UnexpectedFieldMustFail");
+  } finally {
+    await Promise.all([operator, player].map(g => new Promise<void>(r => g.server.close(() => r()))));
+  }
+}, 20000);
 it("rejects malformed payloads before state changes", async () => {
   await expect(
     remoteCall(pair, "/v1/sessions", "POST", {
