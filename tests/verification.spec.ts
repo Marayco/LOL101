@@ -73,6 +73,47 @@ async function seed(page: Page, value: any) {
     });
   }, value);
 }
+// Read the persisted archive independently of the component's in-memory state.
+async function storedReview(page: Page, id: string) {
+  return page.evaluate(async (id) => {
+    return new Promise<any>((resolve, reject) => {
+      const request = indexedDB.open("101-verification", 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction("reviews");
+        const read = tx.objectStore("reviews").get(`review:${id}`);
+        tx.oncomplete = () => {
+          db.close();
+          resolve(read.result);
+        };
+        tx.onabort = tx.onerror = () => {
+          db.close();
+          reject(tx.error);
+        };
+      };
+    });
+  }, id);
+}
+// Hold the save's initial state read at an actual asynchronous boundary. No
+// timer, artificial polling delay, or production storage implementation swap.
+async function holdSaveStateRead(page: Page, id: string) {
+  await page.evaluate((id) => {
+    const original = IDBObjectStore.prototype.get;
+    (window as any).heldSaveRead = false;
+    IDBObjectStore.prototype.get = function (key) {
+      const request = original.call(this, key);
+      if (key === `batch:${id}`) {
+        IDBObjectStore.prototype.get = original;
+        request.addEventListener("success", (event) => {
+          event.stopImmediatePropagation();
+          (window as any).heldSaveRead = true;
+        });
+      }
+      return request;
+    };
+  }, id);
+}
 function summary(b: any) {
   const text = JSON.stringify(b);
   return {
@@ -777,6 +818,146 @@ test("guided points persist through draft/reload/save/export and stay separate f
   await expect(page.locator(".verify-point")).toHaveCount(2);
 });
 
+test("reload before save acceptance restores the draft without inventing a saved revision", async ({
+  page,
+}) => {
+  const b = { ...structuredClone(fixture), id: "interrupted-save-read" };
+  await open(page, b);
+  await page.getByLabel("Friendly minions count", { exact: true }).fill("4");
+  await holdSaveStateRead(page, b.id);
+  await page
+    .getByRole("button", { name: "Save", exact: true })
+    .evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
+  await page.waitForFunction(() => (window as any).heldSaveRead === true);
+  await expect(page.locator(".verify-save-state")).toHaveText("Saving…");
+  expect((await storedReview(page, b.id)).annotations).toHaveLength(0);
+  await page.reload();
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await expect(
+    page.getByText("Unsaved answers restored. Save them to continue.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByLabel("Friendly minions count", { exact: true }),
+  ).toHaveValue("4");
+  expect((await storedReview(page, b.id)).annotations).toHaveLength(0);
+  await page
+    .getByRole("button", { name: "Save", exact: true })
+    .evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
+  await expect(
+    page.getByText("Answers saved on this computer.", { exact: true }),
+  ).toBeVisible();
+  const saved = await storedReview(page, b.id);
+  expect(saved.annotations).toHaveLength(1);
+  expect(saved.annotations[0].revision).toBe(1);
+  expect(saved.annotations[0].labels.minions.ally).toMatchObject({
+    certainty: "counted",
+    value: 4,
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Frame 1, saved", exact: true })
+    .click();
+  await expect(page.locator(".verify-save-state")).toHaveText(
+    "Saved · revision 1",
+  );
+  expect(await storedReview(page, b.id)).toEqual(saved);
+});
+
+test("aborted correction keeps the accepted revision and draft; repeated retries commit once", async ({
+  page,
+}) => {
+  const b = { ...structuredClone(fixture), id: "aborted-save-correction" };
+  await open(page, b);
+  await page.getByLabel("Friendly minions count", { exact: true }).fill("6");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    page.getByText("Answers saved on this computer.", { exact: true }),
+  ).toBeVisible();
+  const first = await storedReview(page, b.id);
+  await page
+    .getByRole("button", {
+      name: "Partly hidden / unsure: Friendly minions",
+      exact: true,
+    })
+    .click();
+  await page.evaluate((id) => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = original.call(this, value, key);
+      if (key === `review:${id}` && value.annotations.length === 2) {
+        IDBObjectStore.prototype.put = original;
+        const tx = this.transaction;
+        request.addEventListener("success", () => tx.abort(), { once: true });
+      }
+      return request;
+    };
+  }, b.id);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText(/Answers were not saved/)).toBeVisible();
+  expect(await storedReview(page, b.id)).toEqual(first);
+  await page.reload();
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await expect(
+    page.getByText("Unsaved answers restored. Save them to continue.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "Partly hidden / unsure: Friendly minions",
+      exact: true,
+    }),
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(await storedReview(page, b.id)).toEqual(first);
+  await page
+    .getByRole("button", { name: "Save", exact: true })
+    .evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
+  await expect(
+    page.getByText("Answers saved on this computer.", { exact: true }),
+  ).toBeVisible();
+  const corrected = await storedReview(page, b.id);
+  expect(corrected.annotations).toHaveLength(2);
+  expect(corrected.annotations[0]).toEqual(first.annotations[0]);
+  expect(corrected.frames).toEqual(first.frames);
+  expect(corrected.annotations[1].revision).toBe(2);
+  expect(corrected.annotations[1].labels.minions.ally).toMatchObject({
+    certainty: "ambiguous",
+    value: null,
+  });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator(".verify-save-state")).toHaveText(
+    "Saved · revision 2",
+  );
+  expect(await storedReview(page, b.id)).toEqual(corrected);
+  await page.reload();
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Frame 1, saved", exact: true })
+    .click();
+  await expect(page.locator(".verify-save-state")).toHaveText(
+    "Saved · revision 2",
+  );
+  await expect(
+    page.getByRole("button", {
+      name: "Partly hidden / unsure: Friendly minions",
+      exact: true,
+    }),
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(await storedReview(page, b.id)).toEqual(corrected);
+});
+
 test("compact counts fit low-height Windows views and preserve explicit saved uncertainty", async ({
   page,
 }) => {
@@ -804,11 +985,23 @@ test("compact counts fit low-height Windows views and preserve explicit saved un
     })
     .click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  // A click starts an asynchronous save. Reload only after the transaction's
+  // acceptance is visible, then verify the stored archive as well as the UI.
+  await expect(
+    page.getByText("Answers saved on this computer.", { exact: true }),
+  ).toBeVisible();
+  const saved = await storedReview(page, fixture.id);
+  expect(saved.annotations).toHaveLength(1);
+  expect(saved.annotations[0].labels.minions.unassigned).toMatchObject({
+    certainty: "ambiguous",
+    value: null,
+  });
   await page.reload();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
-  // Save advances to the next unreviewed frame. Reopen the saved frame before
-  // checking persistence instead of comparing its answer with the next default.
-  await page.getByRole("button", { name: "Frame 1, saved", exact: true }).click();
+  // Select the saved frame explicitly rather than relying on the restored cursor.
+  await page
+    .getByRole("button", { name: "Frame 1, saved", exact: true })
+    .click();
   await page
     .locator(".verify-extra-count")
     .evaluate((e: HTMLDetailsElement) => (e.open = true));
@@ -820,6 +1013,7 @@ test("compact counts fit low-height Windows views and preserve explicit saved un
     exact: true,
   });
   await expect(uncertainty).toHaveAttribute("aria-pressed", "true");
+  expect(await storedReview(page, fixture.id)).toEqual(saved);
   await uncertainty.scrollIntoViewIfNeeded();
   await expect(uncertainty).toBeInViewport();
   expect(
