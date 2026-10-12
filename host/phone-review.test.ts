@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import https from "node:https";
 import { createHash, randomUUID } from "node:crypto";
-import { chromium } from "@playwright/test";
+import { chromium, type Page, type CDPSession } from "@playwright/test";
 import { verificationBundleSchema } from "../shared/verification";
 import { selectedRegionReview } from "../shared/region-review";
 import { ReviewInbox } from "./review-inbox";
@@ -271,6 +271,213 @@ it("limits capability scope, expires, validates origin and idempotently saves/co
     await rm(f.root, { recursive: true, force: true });
   }
 }, 20000);
+
+async function touchReview(
+  check: (page: Page, cdp: CDPSession) => Promise<void>,
+) {
+  const f = await fixture();
+  const s = await createPhoneReview({
+    ...f,
+    reviewId: f.bundle.id,
+    listen: "127.0.0.1",
+    port: 0,
+  });
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      ignoreHTTPSErrors: true,
+    });
+    const page = await context.newPage();
+    await page.goto(s.link);
+    await page
+      .getByRole("button", { name: "Friendly minion", exact: true })
+      .waitFor();
+    await check(page, await context.newCDPSession(page));
+  } finally {
+    await browser.close();
+    await s.close();
+    await rm(f.root, { recursive: true, force: true });
+  }
+}
+async function touchArea(page: Page) {
+  await page.locator("#viewport").scrollIntoViewIfNeeded();
+  const box = (await page.locator("#viewport").boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + 100, width: box.width };
+}
+async function pinch(
+  cdp: CDPSession,
+  a: Awaited<ReturnType<typeof touchArea>>,
+  end = true,
+) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [
+      { x: a.x - 40, y: a.y, id: 1 },
+      { x: a.x + 40, y: a.y, id: 2 },
+    ],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [
+      { x: a.x - 100, y: a.y, id: 1 },
+      { x: a.x + 100, y: a.y, id: 2 },
+    ],
+  });
+  if (end)
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+}
+async function fastPan(
+  cdp: CDPSession,
+  a: Awaited<ReturnType<typeof touchArea>>,
+) {
+  // Keep the original rapid drag: slowing it would hide the missing-click bug.
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: a.x, y: a.y, id: 3 }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: a.x - 70, y: a.y, id: 3 }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+}
+const canvasWidth = (page: Page) =>
+  page.locator("#canvas").evaluate((e) => e.getBoundingClientRect().width);
+const saved = (page: Page) =>
+  expect
+    .poll(() => page.locator("#status").textContent(), { timeout: 3000 })
+    .toMatch(/^Saved on Mac/);
+
+it("first taps after rapid repeated phone gestures save once while navigation and keyboard controls stay explicit", async () => {
+  await touchReview(async (page, cdp) => {
+    const answers: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().endsWith("/answer")) answers.push(r.postData()!);
+    });
+    await page
+      .getByRole("button", { name: "Friendly minion", exact: true })
+      .tap();
+    await saved(page);
+    await fastPan(cdp, await touchArea(page));
+    await page.getByRole("button", { name: "Enemy minion", exact: true }).tap();
+    await saved(page);
+    expect(answers).toHaveLength(2);
+    for (const name of ["Friendly minion", "Not a minion", "Skip this box"]) {
+      const a = await touchArea(page);
+      await pinch(cdp, a);
+      expect(await canvasWidth(page)).toBeGreaterThan(a.width * 2);
+      const before = await page
+        .locator("#viewport")
+        .evaluate((e) => e.scrollLeft);
+      await fastPan(cdp, a);
+      expect(
+        await page.locator("#viewport").evaluate((e) => e.scrollLeft),
+      ).toBeGreaterThan(before);
+      await page.getByRole("button", { name, exact: true }).tap();
+      await saved(page);
+    }
+    expect(answers).toHaveLength(5);
+    await page.getByRole("button", { name: "Fit image", exact: true }).tap();
+    expect(await canvasWidth(page)).toBeLessThan(400);
+    await page.getByRole("button", { name: "Next", exact: true }).tap();
+    expect(await page.locator("#progress").textContent()).toBe("Box 2 of 4");
+    await page.getByRole("button", { name: "Previous", exact: true }).tap();
+    expect(await page.locator("#progress").textContent()).toBe("Box 1 of 4");
+    await page
+      .getByRole("button", { name: "Friendly minion", exact: true })
+      .press("Enter");
+    await saved(page);
+    expect(answers).toHaveLength(6);
+    expect(new Set(answers.map((v) => JSON.parse(v).operationId)).size).toBe(6);
+  });
+}, 15000);
+
+it.each(["cancel", "lost_capture", "blur", "fit", "next"])(
+  "phone %s interrupts a gesture without applying late motion to the current frame",
+  async (interruption) => {
+    await touchReview(async (page, cdp) => {
+      let answers = 0;
+      page.on("request", (r) => {
+        if (r.url().endsWith("/answer")) answers++;
+      });
+      await page.locator("#viewport").evaluate((v) => {
+        (window as any).capturedIds = [];
+        v.addEventListener("pointerdown", (e) =>
+          (window as any).capturedIds.push((e as PointerEvent).pointerId),
+        );
+      });
+      const a = await touchArea(page);
+      await pinch(cdp, a, false);
+      expect(await canvasWidth(page)).toBeGreaterThan(a.width * 2);
+      const firstId = await page.evaluate(() => (window as any).capturedIds[0]);
+      if (interruption === "cancel")
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchCancel",
+          touchPoints: [],
+        });
+      else if (interruption === "lost_capture")
+        await page
+          .locator("#viewport")
+          .evaluate((v, id) => v.releasePointerCapture(id), firstId);
+      else if (interruption === "blur")
+        await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+      else
+        await page
+          .getByRole("button", {
+            name: interruption === "fit" ? "Fit image" : "Next",
+            exact: true,
+          })
+          .press("Enter");
+      const expected = await canvasWidth(page);
+      if (interruption === "cancel") {
+        await page
+          .locator("#viewport")
+          .dispatchEvent("pointermove", {
+            pointerId: firstId,
+            clientX: a.x - 120,
+            clientY: a.y,
+          });
+      } else {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [
+            { x: a.x - 120, y: a.y, id: 1 },
+            { x: a.x + 120, y: a.y, id: 2 },
+          ],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [],
+        });
+      }
+      expect(await canvasWidth(page)).toBeCloseTo(expected, 1);
+      if (interruption === "fit" || interruption === "next")
+        expect(expected).toBeLessThan(400);
+      if (interruption === "next")
+        expect(await page.locator("#progress").textContent()).toBe(
+          "Box 2 of 4",
+        );
+      expect(answers).toBe(0);
+      await pinch(cdp, await touchArea(page));
+      expect(await canvasWidth(page)).toBeGreaterThan(expected + 10);
+      await page
+        .getByRole("button", { name: "Friendly minion", exact: true })
+        .tap();
+      await saved(page);
+      expect(answers).toBe(1);
+    });
+  },
+  12000,
+);
 
 it("mobile touch pinch/pan preserves boxes and reload resumes saved answers before accepted completion", async () => {
   const f = await fixture(),
