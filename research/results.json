@@ -1,0 +1,475 @@
+{
+  "offline": {
+    "model": {
+      "accuracy": 0.50312,
+      "accuracy_95": [
+        0.47578,
+        0.53044
+      ],
+      "macro_f1": 0.1519,
+      "cross_entropy": 1.59589
+    },
+    "average_guess": {
+      "accuracy": 0.4961,
+      "accuracy_95": [
+        0.46878,
+        0.52344
+      ],
+      "macro_f1": 0.0829,
+      "cross_entropy": 0.90708
+    },
+    "repeat_last": {
+      "accuracy": 0.4415,
+      "accuracy_95": [
+        0.41453,
+        0.46881
+      ],
+      "macro_f1": 0.12593,
+      "cross_entropy": 10.28799
+    },
+    "examples": 1282,
+    "confusion": [
+      [
+        350,
+        271,
+        3,
+        2,
+        8,
+        1,
+        0,
+        1,
+        0
+      ],
+      [
+        277,
+        292,
+        8,
+        5,
+        6,
+        2,
+        1,
+        0,
+        2
+      ],
+      [
+        5,
+        17,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        6,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        6,
+        6,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ]
+  },
+  "training": {
+    "loss_first": 1.90472,
+    "loss_last": 0.22646,
+    "examples": 6142,
+    "counts": {
+      "idle": 3424,
+      "right": 2460,
+      "Q": 112,
+      "W": 41,
+      "E": 63,
+      "R": 10,
+      "A": 4,
+      "B": 18,
+      "S": 10
+    }
+  },
+  "live": {
+    "predictions": 11528,
+    "runs": 19,
+    "share": {
+      "idle": 0.24297,
+      "right": 0.72294,
+      "Q": 0.00989,
+      "W": 0.00069,
+      "E": 0.00104,
+      "R": 0.00442,
+      "A": 0.00087,
+      "B": 0.01128,
+      "S": 0.0059
+    },
+    "right_click_by_run": {
+      "R01": 0.65728,
+      "R02": 0.45161,
+      "R03": 0.36803,
+      "R04": 0.68175,
+      "R05": 0.42972,
+      "R06": 0.59146,
+      "R07": 0.83773,
+      "R09": 0.4854,
+      "R10": 0.74189,
+      "R11": 0.68588,
+      "R12": 0.97229,
+      "R13": 0.91443,
+      "R15": 0.55493,
+      "R16": 0.69086,
+      "R17": 0.92405,
+      "R18": 0.52774,
+      "R19": 0.81371,
+      "R20": 0.96301,
+      "R21": 0.60772
+    },
+    "idle_by_run": {
+      "R01": 0.29577,
+      "R02": 0.4871,
+      "R03": 0.63197,
+      "R04": 0.22631,
+      "R05": 0.54618,
+      "R06": 0.35569,
+      "R07": 0.14702,
+      "R09": 0.44891,
+      "R10": 0.24118,
+      "R11": 0.29683,
+      "R12": 0.02393,
+      "R13": 0.07407,
+      "R15": 0.30423,
+      "R16": 0.27823,
+      "R17": 0.06835,
+      "R18": 0.42896,
+      "R19": 0.163,
+      "R20": 0.03571,
+      "R21": 0.37299
+    },
+    "right_click_by_controller_action": {
+      "attack": {
+        "share": 0.91987,
+        "predictions": 2708
+      },
+      "cast": {
+        "share": 0.87894,
+        "predictions": 793
+      },
+      "item": {
+        "share": 0.4375,
+        "predictions": 336
+      },
+      "move_map": {
+        "share": 0.46793,
+        "predictions": 2588
+      },
+      "move_screen": {
+        "share": 0.85062,
+        "predictions": 3983
+      },
+      "recall": {
+        "share": 0.23553,
+        "predictions": 760
+      }
+    },
+    "mean_confidence": 0.85177,
+    "spell_when_controller_cast": 0.00883,
+    "spell_otherwise": 0.01658,
+    "controller_cast_rows": 793,
+    "inference_ms_median": 13.2,
+    "frame_age_ms_median": 49.4,
+    "right_click_vs_farming_by_run": {
+      "rho": 0.74265,
+      "p": 0.00115,
+      "runs": 17
+    }
+  },
+  "controller": {
+    "runs": 35,
+    "logged_minutes": 150.34667,
+    "game_minutes": 219.96667,
+    "orders": 8576,
+    "orders_accepted": 7843,
+    "kills": 4,
+    "deaths": 21,
+    "state_share": {
+      "Farming": 0.16587,
+      "Trading": 0.05726,
+      "Holding distance": 0.25695,
+      "Walking to lane": 0.12024,
+      "Retreating": 0.07619,
+      "Recalling": 0.03112,
+      "Recovering": 0.01586,
+      "Shopping": 0.02872,
+      "Levelling": 0.00828,
+      "Paused": 0.12151,
+      "Stuck": 0.10384,
+      "Dead": 0.01416
+    },
+    "held_back_share": 0.39222,
+    "group_share": {
+      "Farming and trading": 0.22313,
+      "Holding distance": 0.25695,
+      "Walking to lane": 0.12024,
+      "Retreating, recalling, shopping": 0.16017,
+      "Unable to act": 0.2395
+    },
+    "first_270_share": {
+      "R02": {
+        "Farming and trading": 0.16336,
+        "Holding distance": 0.13385,
+        "Walking to lane": 0.16053,
+        "Retreating, recalling, shopping": 0.25152,
+        "Unable to act": 0.29074
+      },
+      "R03": {
+        "Farming and trading": 0.1856,
+        "Holding distance": 0.42281,
+        "Walking to lane": 0.07979,
+        "Retreating, recalling, shopping": 0.09454,
+        "Unable to act": 0.21726
+      },
+      "R04": {
+        "Farming and trading": 0.28919,
+        "Holding distance": 0.37861,
+        "Walking to lane": 0.12861,
+        "Retreating, recalling, shopping": 0.18189,
+        "Unable to act": 0.02169
+      },
+      "R05": {
+        "Farming and trading": 0.25087,
+        "Holding distance": 0.1922,
+        "Walking to lane": 0.17445,
+        "Retreating, recalling, shopping": 0.32729,
+        "Unable to act": 0.05519
+      },
+      "R06": {
+        "Farming and trading": 0.21666,
+        "Holding distance": 0.33435,
+        "Walking to lane": 0.19717,
+        "Retreating, recalling, shopping": 0.23844,
+        "Unable to act": 0.01337
+      },
+      "R07": {
+        "Farming and trading": 0.39313,
+        "Holding distance": 0.31985,
+        "Walking to lane": 0.11221,
+        "Retreating, recalling, shopping": 0.14542,
+        "Unable to act": 0.02939
+      },
+      "R09": {
+        "Farming and trading": 0.12791,
+        "Holding distance": 0.11212,
+        "Walking to lane": 0.33044,
+        "Retreating, recalling, shopping": 0.19976,
+        "Unable to act": 0.22977
+      },
+      "R10": {
+        "Farming and trading": 0.17125,
+        "Holding distance": 0.26644,
+        "Walking to lane": 0.18349,
+        "Retreating, recalling, shopping": 0.24006,
+        "Unable to act": 0.13876
+      },
+      "R11": {
+        "Farming and trading": 0.28839,
+        "Holding distance": 0.24943,
+        "Walking to lane": 0.17647,
+        "Retreating, recalling, shopping": 0.16081,
+        "Unable to act": 0.1249
+      },
+      "R12": {
+        "Farming and trading": 0.43208,
+        "Holding distance": 0.3231,
+        "Walking to lane": 0.06101,
+        "Retreating, recalling, shopping": 0.13584,
+        "Unable to act": 0.04797
+      },
+      "R13": {
+        "Farming and trading": 0.44615,
+        "Holding distance": 0.27942,
+        "Walking to lane": 0.10809,
+        "Retreating, recalling, shopping": 0.13415,
+        "Unable to act": 0.0322
+      },
+      "R15": {
+        "Farming and trading": 0.18171,
+        "Holding distance": 0.22839,
+        "Walking to lane": 0.12318,
+        "Retreating, recalling, shopping": 0.27544,
+        "Unable to act": 0.19128
+      },
+      "R16": {
+        "Farming and trading": 0.46623,
+        "Holding distance": 0.20913,
+        "Walking to lane": 0.11397,
+        "Retreating, recalling, shopping": 0.1581,
+        "Unable to act": 0.05257
+      },
+      "R17": {
+        "Farming and trading": 0.42059,
+        "Holding distance": 0.3864,
+        "Walking to lane": 0.07523,
+        "Retreating, recalling, shopping": 0.1022,
+        "Unable to act": 0.01558
+      },
+      "R18": {
+        "Farming and trading": 0.23408,
+        "Holding distance": 0.21807,
+        "Walking to lane": 0.23141,
+        "Retreating, recalling, shopping": 0.2337,
+        "Unable to act": 0.08273
+      },
+      "R19": {
+        "Farming and trading": 0.4444,
+        "Holding distance": 0.27685,
+        "Walking to lane": 0.12414,
+        "Retreating, recalling, shopping": 0.13481,
+        "Unable to act": 0.0198
+      },
+      "R20": {
+        "Farming and trading": 0.46759,
+        "Holding distance": 0.2873,
+        "Walking to lane": 0.0748,
+        "Retreating, recalling, shopping": 0.13119,
+        "Unable to act": 0.03913
+      },
+      "R24": {
+        "Farming and trading": 0.22009,
+        "Holding distance": 0.39034,
+        "Walking to lane": 0.12883,
+        "Retreating, recalling, shopping": 0.16373,
+        "Unable to act": 0.09701
+      },
+      "R29": {
+        "Farming and trading": 0.03337,
+        "Holding distance": 0.20675,
+        "Walking to lane": 0.04948,
+        "Retreating, recalling, shopping": 0.04795,
+        "Unable to act": 0.66245
+      },
+      "R30": {
+        "Farming and trading": 0.01785,
+        "Holding distance": 0.18199,
+        "Walking to lane": 0.03764,
+        "Retreating, recalling, shopping": 0.05122,
+        "Unable to act": 0.71129
+      },
+      "R31": {
+        "Farming and trading": 0.03066,
+        "Holding distance": 0.20932,
+        "Walking to lane": 0.05601,
+        "Retreating, recalling, shopping": 0.06746,
+        "Unable to act": 0.63655
+      },
+      "R35": {
+        "Farming and trading": 0.24521,
+        "Holding distance": 0.44368,
+        "Walking to lane": 0.12759,
+        "Retreating, recalling, shopping": 0.15441,
+        "Unable to act": 0.02912
+      }
+    },
+    "before_runs": [
+      "R05",
+      "R06",
+      "R07",
+      "R09",
+      "R10"
+    ],
+    "after_runs": [
+      "R11",
+      "R12",
+      "R13",
+      "R15",
+      "R16",
+      "R17",
+      "R18",
+      "R19",
+      "R20"
+    ],
+    "before_after": {
+      "picture_age_ms": {
+        "median_before": 220.6,
+        "median_after": 91.5,
+        "p_exact": 0.001
+      },
+      "vision_updates_per_s": {
+        "median_before": 1.3,
+        "median_after": 3.1,
+        "p_exact": 0.001
+      },
+      "orders_refused": {
+        "median_before": 0.03676,
+        "median_after": 0.06489,
+        "p_exact": 0.41658
+      },
+      "unable_to_act": {
+        "median_before": 0.05519,
+        "median_after": 0.04797,
+        "p_exact": 0.7972
+      },
+      "farming_and_trading": {
+        "median_before": 0.21666,
+        "median_after": 0.43208,
+        "p_exact": 0.02897
+      }
+    }
+  }
+}

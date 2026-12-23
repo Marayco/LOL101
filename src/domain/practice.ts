@@ -1,5 +1,5 @@
 import { defaultSetup, type PracticeSetup } from "./catalog";
-import { simulatedSession, type DemoResult } from "./simulation";
+import { sampleReview, type DemoResult } from "./simulation";
 import { playerTransport, type PlayerTransport } from "../host/transport";
 import {
   ProtocolError,
@@ -28,8 +28,9 @@ export interface PracticeState {
   connection: ConnectionStatus;
   session?: Session;
   pending: boolean;
-  playerRiotId: string;
+  playerName: string;
 }
+const DEFAULT_NAME = "Player";
 /** Player-side presentation commands. The remote Bot Host owns the session state. */
 export class PracticeController {
   private state: PracticeState;
@@ -51,11 +52,11 @@ export class PracticeController {
       readyRemaining: 15,
       pending: false,
       connection: { role: "Player", paired: false, reachable: false },
-      playerRiotId: "Player#101",
+      playerName: DEFAULT_NAME,
     };
     try {
-      this.state.playerRiotId =
-        localStorage.getItem("101-player-riot-id") ?? "Player#101";
+      this.state.playerName =
+        localStorage.getItem("101-player-name") ?? DEFAULT_NAME;
       this.dismissed = sessionStorage.getItem("101-dismissed") ?? undefined;
     } catch {}
   }
@@ -95,9 +96,9 @@ export class PracticeController {
     if (this.state.phase === "setup") {
       this.request = undefined;
       this.setupEdited = true;
-      this.set({ playerRiotId: value });
+      this.set({ playerName: value });
       try {
-        localStorage.setItem("101-player-riot-id", value);
+        localStorage.setItem("101-player-name", value);
       } catch {}
     }
   };
@@ -109,24 +110,6 @@ export class PracticeController {
       if (!connection.reachable) {
         this.set({ connection });
         return;
-      }
-      if (
-        connection.host?.mode === "live" &&
-        this.state.phase === "setup" &&
-        this.state.setup.lane !== "Mid"
-      )
-        this.updateSetup({ lane: "Mid" });
-      if (
-        connection.host?.mode === "live" &&
-        this.state.phase === "setup" &&
-        connection.playerAccount
-      ) {
-        this.set({ playerRiotId: connection.playerAccount.riotId ?? "" });
-      } else if (
-        connection.host?.mode === "live" &&
-        this.state.playerRiotId === "Player#101"
-      ) {
-        this.set({ playerRiotId: "" });
       }
       const session = connection.host?.session;
       if (!session || session.id === this.dismissed) {
@@ -158,9 +141,7 @@ export class PracticeController {
         this.request = undefined;
       }
       const result =
-        phase === "review" && connection.host?.mode === "demo"
-          ? simulatedSession.summarize(session.setup, session.elapsed, true)
-          : undefined;
+        phase === "review" ? sampleReview(session.elapsed) : undefined;
       this.set({
         connection,
         session,
@@ -222,18 +203,11 @@ export class PracticeController {
     this.request ??= {
       requestId: crypto.randomUUID(),
       setup: { ...this.state.setup },
-      playerRiotId:
-        this.state.connection.host?.mode === "demo"
-          ? this.state.playerRiotId || "Player#101"
-          : this.state.playerRiotId,
+      playerName: this.state.playerName.trim() || DEFAULT_NAME,
     };
     await this.execute("/v1/sessions", this.request);
   };
-  private command = async (
-    kind: string,
-    operator = false,
-    lane?: PracticeSetup["lane"],
-  ) => {
+  private command = async (kind: string, operator = false) => {
     const session = this.state.session;
     if (!session) return;
     const key = session.id + ":" + kind;
@@ -244,27 +218,17 @@ export class PracticeController {
     this.commands.set(key, command);
     const outcome = await this.execute(
       `/${operator ? "operator" : "v1"}/sessions/${session.id}/${kind}`,
-      lane ? { ...command, lane } : command,
+      command,
     );
-    // A retry retains its identity until the outcome is observed. New readiness after a changed lobby gets a new command.
+    // A retry keeps its ID until the outcome is known, so the host can ignore duplicates.
     if (outcome === true || outcome instanceof ProtocolError) {
       this.commands.delete(key);
       if (outcome instanceof ProtocolError) await this.refresh();
     }
   };
-  openLeague = () => this.execute("/player/open-league", {});
-  confirmLane = () =>
-    this.command("lane", false, this.state.session?.setup.lane);
   accept = () => this.command("ready");
-  join = () =>
-    this.state.connection.host?.mode === "live"
-      ? this.execute("/player/join-lobby", {
-          sessionId: this.state.session?.id,
-        })
-      : this.command("demo_join");
+  join = () => this.command("demo_join");
   finish = () => this.command("demo_finish");
-  hostReady = () => this.command("host_ready", true);
-  privateLobby = () => this.command("private_lobby", true);
   setAvailable = (ready: boolean) =>
     this.execute("/operator/availability", { ready });
   recovery = () => this.execute("/operator/recovery", {});

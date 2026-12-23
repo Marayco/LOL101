@@ -9,18 +9,17 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { localRoot } from "./config";
-const lockFile = (mode: "demo" | "live") =>
-  join(localRoot, "host", `${mode}.lock`);
+const lockFile = () => join(localRoot, "host", "demo.lock");
 /** One owner per journal. Crash locks require deliberate local recovery. */
-export function acquireHostLock(mode: "demo" | "live") {
+export function acquireHostLock() {
   mkdirSync(join(localRoot, "host"), { recursive: true, mode: 0o700 });
-  const file = lockFile(mode);
+  const file = lockFile();
   let fd: number;
   try {
     fd = openSync(file, "wx", 0o600);
   } catch {
     throw new Error(
-      `Another ${mode} host owns this journal, or a crash left its lock. Stop the host first. After a crash, inspect League and run npm run host:unlock${mode === "live" ? " -- --live" : ""}.`,
+      "Another host owns this journal, or a crash left its lock. Stop the host first. After a crash, run npm run host:unlock.",
     );
   }
   writeFileSync(fd, String(process.pid));
@@ -34,8 +33,8 @@ export function acquireHostLock(mode: "demo" | "live") {
     } catch {}
   };
 }
-export function unlockStoppedHost(mode: "demo" | "live") {
-  const file = lockFile(mode);
+export function unlockStoppedHost() {
+  const file = lockFile();
   if (!existsSync(file)) return;
   const pid = Number(readFileSync(file, "utf8"));
   if (!Number.isSafeInteger(pid) || pid <= 0)

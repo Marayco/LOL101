@@ -1,6 +1,6 @@
 """Auditable local CPU experiment. Entire-session split, no API feature files.
 
-Subcommands prepare/train/package are resumable. Original recordings are read-only.
+Subcommands prepare/train are resumable. Original recordings are read-only.
 Only manifest (video clock), summary (session selection), frames and raw controls
 are read; stats/passive/review/result/vision labels are deliberately never opened.
 """
@@ -16,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import time
-import zipfile
 from collections import Counter
 from pathlib import Path
 import numpy as np
@@ -174,7 +173,7 @@ def decode(video, ffmpeg, hz):
             if len(raw) != 1920*1080*3:
                 raise ValueError("Partial decoded frame")
             # Normalize after RGB decode using the exact same portable code as
-            # the Mac actor. FFmpeg YUV resize before RGB conversion differs.
+            # runtime.py. FFmpeg YUV resize before RGB conversion differs.
             yield normalize_rgb(np.frombuffer(raw, np.uint8).reshape(1080, 1920, 3))
         error = p.stderr.read().decode(errors="replace")
         if p.wait() != 0 or error.strip():
@@ -380,7 +379,7 @@ def train(args):
     np.savez_compressed(out / "model.npz", **p)
     base = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     sources = {f.name: sha(f) for f in Path(__file__).parent.glob("*.py")}
-    spec = {"schema": SCHEMA, "actions": ACTIONS, "feature_count": x.shape[1], "hidden_units": hidden, "training_sessions": split["training"], "evaluation_sessions": split["evaluation"], "weights_sha256": sha(out / "model.npz"), "base_git_commit": base, "matching_source_sha256": sources, "input": "past RGB game client pixels + own past held keys/cursor only", "target": "first plain primary down edge within next 300ms; 8x6 target cell when aimed; Space held at +300ms", "human_timing": "5Hz observations; approximate capture clock; no instantaneous reactions established", "deployment_default": "shadow", "parent_model": str(args.init_model) if args.init_model else None}
+    spec = {"schema": SCHEMA, "actions": ACTIONS, "feature_count": x.shape[1], "hidden_units": hidden, "training_sessions": split["training"], "evaluation_sessions": split["evaluation"], "weights_sha256": sha(out / "model.npz"), "base_git_commit": base, "matching_source_sha256": sources, "input": "past RGB game client pixels + own past held keys/cursor only", "target": "first plain primary down edge within next 300ms; 8x6 target cell when aimed; Space held at +300ms", "human_timing": "5Hz observations; approximate capture clock; no instantaneous reactions established", "parent_model": str(args.init_model) if args.init_model else None}
     write_json(out / "model.json", spec)
     write_json(out / "evaluation.json", evaluation)
     write_json(out / "settings.json", {"seed": args.seed, "epochs": args.epochs, "learning_rate": args.learning_rate, "batch_size":128, "hidden_units":32, "l2":1e-4, "aim_loss_weight":.3, "space_loss_weight":.5, "class_weights": weights.tolist(), "sampler_hz":5, "horizon_ms":300, "fixed_before_test":True, "python":sys.version, "numpy":np.__version__, "platform":platform.platform(), "training_seconds":time.monotonic()-began, "cpu_threads":os.environ["OPENBLAS_NUM_THREADS"], "optimizer":"Adam", "training_log":logs})
@@ -410,21 +409,6 @@ def train(args):
     print(json.dumps({"evaluation":evaluation, "export":export}), flush=True)
 
 
-def package(args):
-    folder = Path(args.model)
-    destination = Path(args.zip)
-    if destination.exists():
-        raise ValueError("Retain old handoffs; use a new ZIP filename")
-    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in folder.iterdir():
-            if path.is_file():
-                archive.write(path, "model/"+path.name)
-        for path in Path(__file__).parent.iterdir():
-            if path.is_file() and path.suffix in (".py", ".txt", ".md"):
-                archive.write(path, "code/"+path.name)
-    print(json.dumps({"zip":str(destination.resolve()), "bytes":destination.stat().st_size, "sha256":sha(destination)}))
-
-
 def main():
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(dest="command", required=True)
@@ -436,10 +420,8 @@ def main():
     p.add_argument("--dataset", required=True); p.add_argument("--output", required=True)
     p.add_argument("--epochs", type=int, default=30); p.add_argument("--learning-rate", type=float, default=.001)
     p.add_argument("--seed", type=int, default=101); p.add_argument("--init-model")
-    p = subs.add_parser("package")
-    p.add_argument("--model", required=True); p.add_argument("--zip", required=True)
     args = parser.parse_args()
-    {"prepare":prepare, "train":train, "package":package}[args.command](args)
+    {"prepare":prepare, "train":train}[args.command](args)
 
 
 if __name__ == "__main__":

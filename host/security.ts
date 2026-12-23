@@ -64,38 +64,14 @@ export function safeEqual(actual: string, expected: string) {
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
+const MAX_RESPONSE_BYTES = 256000;
+const TIMEOUT_MS = 4000;
 export function remoteCall<T>(
   pairing: Pairing,
   path: string,
   method = "GET",
   body?: unknown,
-  responseOptions: {
-    maxBytes?: number;
-    timeoutMs?: number;
-    rawJSON?: boolean;
-  } = {},
 ): Promise<T> {
-  const review =
-    method === "GET" && /^\/v1\/verify\/reviews\/[a-f0-9]{64}$/.test(path);
-  const dataset = method === "POST" && path === "/v1/verify/datasets";
-  const maxBytes = responseOptions.maxBytes ?? 256000;
-  const timeoutMs = responseOptions.timeoutMs ?? 4000;
-  if (
-    (!review && (maxBytes > 256000 || responseOptions.rawJSON)) ||
-    (!review && !dataset && timeoutMs > 4000)
-  )
-    return Promise.reject(
-      new Error("Larger responses are restricted to read-only review packets."),
-    );
-  if (
-    !Number.isSafeInteger(maxBytes) ||
-    !Number.isSafeInteger(timeoutMs) ||
-    maxBytes < 1 ||
-    maxBytes > 25_000_000 ||
-    timeoutMs < 1 ||
-    timeoutMs > 30000
-  )
-    return Promise.reject(new Error("Invalid response bounds."));
   return new Promise((resolve, reject) => {
     const url = new URL(path, hostUrl(pairing.url));
     const data = body === undefined ? undefined : JSON.stringify(body);
@@ -126,7 +102,7 @@ export function remoteCall<T>(
               }
             : {}),
         },
-        timeout: timeoutMs,
+        timeout: TIMEOUT_MS,
       },
       (res) => {
         res.on("aborted", () =>
@@ -138,7 +114,7 @@ export function remoteCall<T>(
         let received = 0;
         res.on("data", (chunk) => {
           received += Buffer.byteLength(chunk);
-          if (received > maxBytes) {
+          if (received > MAX_RESPONSE_BYTES) {
             const error = new Error("Host response too large.");
             reject(error); // end can fire before the request's asynchronous error event.
             req.destroy(error);
@@ -157,30 +133,17 @@ export function remoteCall<T>(
                   res.statusCode,
                 ),
               );
-            else resolve(responseOptions.rawJSON ? text : value);
+            else resolve(value);
           } catch {
             reject(new Error("Invalid host response."));
           }
         });
-        res.once("close", () => clearTimeout(deadline));
       },
     );
-    // A slow stream must not keep a review request alive indefinitely.
-    const deadline =
-      review || dataset
-        ? setTimeout(
-            () => req.destroy(new Error("Host connection timed out.")),
-            timeoutMs,
-          )
-        : undefined;
-    deadline?.unref();
     req.on("timeout", () =>
       req.destroy(new Error("Host connection timed out.")),
     );
-    req.on("error", (error) => {
-      clearTimeout(deadline);
-      reject(error);
-    });
+    req.on("error", reject);
     if (data) req.write(data);
     req.end();
   });

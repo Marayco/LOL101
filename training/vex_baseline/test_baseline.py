@@ -4,7 +4,6 @@ import tempfile
 import unittest
 from pathlib import Path
 import numpy as np
-from adapter import proposal
 from experiment import control_history, target, train, write_json
 from runtime import ACTIONS, features, normalize_rgb, Model, verify
 
@@ -72,16 +71,6 @@ class IntegrationTests(unittest.TestCase):
                 stream.write(b"corruption")
             with self.assertRaisesRegex(ValueError,"checksum"):
                 Model(model)
-
-    def test_adapter_defaults_to_fallback_and_requires_visual_safety(self):
-        p={"action":"Q","action_probabilities":[0,0,1,0,0,0,0,0,0],"aim_probabilities":[1]+[0]*47,"point":[.5,.4]}
-        guards={k:True for k in ["fresh","focused","chat_closed","shop_closed","alive_visible","lane_safe_visible","enemy_visible"]}
-        guards.update(retreat_required_visible=False,ability_ready_visible={"Q":True})
-        self.assertIsNone(proposal(p,guards))
-        self.assertIsNone(proposal(p,{},mode="assist"))
-        self.assertEqual(proposal(p,guards,mode="assist"),{"kind":"cast","key":"Q","point":[.5,.4]})
-        guards["retreat_required_visible"]=True
-        self.assertIsNone(proposal(p,guards,mode="assist"))
 
 
 if __name__=="__main__":

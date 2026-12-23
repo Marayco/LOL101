@@ -16,7 +16,7 @@ const operatorPort = port(process.env.ONE01_DEMO_OPERATOR_PORT, 4175);
 const uiPort = port(process.env.ONE01_DEMO_UI_PORT, 5173);
 const hostUrl = `https://127.0.0.1:${hostPort}`;
 setupHost();
-await createHost("demo", "127.0.0.1", hostPort);
+await createHost("127.0.0.1", hostPort);
 await createPlayerServer("Player", playerPort, true, hostUrl);
 await createPlayerServer("Bot Host", operatorPort, false, hostUrl);
 const vite = spawn(

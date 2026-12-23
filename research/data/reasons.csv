@@ -1,0 +1,81 @@
+state,label,reason,seconds
+spacing,No target it was sure about,Holding mid: no verified target inside safe range,1505.3
+stuck,"Off the lane, no landmark to walk back to",Off mid route: no fresh safe visible lane anchor; holding,925.3
+walking_mid,Returning to lane,Returning to mid,688.7
+paused,Own position on the minimap not found,Own minimap position missing despite valid health bar,575.6
+farming,Waiting for a minion low enough to last-hit,Waiting for a visible low-health last-hit opportunity,459.5
+trading,Short trade with the opponent,Short trade with the visible opponent,333.5
+farming,Walking up to the minion wave,Approaching the nearest verified wave,292.1
+paused,Match state not confirmed,Action held; fresh match evidence required,251.6
+recalling,Recalling,Recalling to fountain,241.4
+spacing,Holding position in lane,Holding the mid lane,238.0
+farming,Finishing an attack,Holding the bounded attack attempt,214.2
+walking_mid,Walking to lane,Walking to mid,169.4
+paused,Own champion HUD/minimap not verified,Own champion HUD/minimap not verified,168.0
+retreating,Backing toward own mid tower,Backing toward own mid tower,166.8
+retreating,Retreating along the verified home mid route,Retreating along the verified home mid route,137.2
+dead,Waiting to respawn,Waiting to respawn,127.8
+spacing,Holding visible trade spacing,Holding visible trade spacing,122.9
+recovering,Recovering at fountain,Recovering at fountain,120.0
+walking_mid,Observing accepted movement before repeating the same direction,Observing accepted movement before repeating the same direction,119.3
+trading,One bounded visible attack attempt,One bounded visible attack attempt,116.9
+farming,One bounded attack beside the visible wave,One bounded attack beside the visible wave,105.9
+farming,Timing a visible low-health last-hit attempt,Timing a visible low-health last-hit attempt,86.2
+shopping,Buying Doran's Ring,Buying Doran's Ring,83.8
+spacing,Spacing away from the current verified threat,Spacing away from the current verified threat,81.1
+spacing,Spacing along the verified home mid route,Spacing along the verified home mid route,80.9
+shopping,Buying Health Potion,Buying Health Potion,80.8
+walking_mid,Bounded mid step to reacquire the wave,Bounded mid step to reacquire the wave,71.5
+farming,Approaching the visible wave,Approaching the visible wave,71.2
+retreating,Finding a verified safe recall position,Finding a verified safe recall position,70.9
+spacing,Resetting spacing,Resetting spacing,70.9
+farming,Briefly holding for fresh proof of the last minion; no stale attack,Briefly holding for fresh proof of the last minion; no stale attack,70.9
+retreating,Observing the accepted mid retreat; no repeated away-step,Observing the accepted mid retreat; no repeated away-step,70.8
+retreating,Short screen retreat from the verified visible opponent,Short screen retreat from the verified visible opponent,61.4
+spacing,Spacing away from visible opponent,Spacing away from visible opponent,54.3
+shopping,Buying Boots,Buying Boots,45.7
+retreating,Short verified escape from the point-blank threat,Short verified escape from the point-blank threat,42.0
+trading,One attack then back off,One attack then back off,41.7
+retreating,Observing accepted movement before repeating the same direction,Observing accepted movement before repeating the same direction,38.8
+farming,Intentional bounded shove after sustained opponent absence,Intentional bounded shove after sustained opponent absence,35.9
+leveling,Learning Q,Learning Q,34.5
+spacing,Restoring verified mid spacing at forward boundary,Restoring verified mid spacing at forward boundary,33.4
+farming,Attack then reposition beside the visible wave,Attack then reposition beside the visible wave,32.8
+farming,Q at a verified local minion cluster,Q at a verified local minion cluster,32.1
+spacing,Observing accepted movement before repeating the same direction,Observing accepted movement before repeating the same direction,26.0
+spacing,Keeping spacing inside mid,Keeping spacing inside mid,25.4
+farming,Observing accepted movement before repeating the same direction,Observing accepted movement before repeating the same direction,24.9
+recovering,Using health potion,Using health potion,23.2
+walking_mid,Following the current verified friendly wave along mid,Following the current verified friendly wave along mid,22.8
+paused,Explicit finish-check UI hold; inputs released,Explicit finish-check UI hold; inputs released,22.7
+spacing,Fresh spacing after completed bounded attack windup,Fresh spacing after completed bounded attack windup,22.3
+retreating,Short escape away from the current verified threat,Short escape away from the current verified threat,21.9
+paused,Clearing the verified private-game idle notice,Clearing the verified private-game idle notice,21.8
+retreating,Finding a recall position,Finding a recall position,21.7
+farming,Using Q on the visible wave,Using Q on the visible wave,20.0
+leveling,Learning E,Learning E,19.9
+leveling,Learning W,Learning W,18.5
+retreating,Short verified escape when the home route is unavailable,Short verified escape when the home route is unavailable,18.3
+shopping,Verifying item purchase,Verifying item purchase,18.3
+spacing,Measured visible approach; spacing before contact,Measured visible approach; spacing before contact,18.1
+trading,Finishing an attack,Holding the bounded attack attempt,17.7
+spacing,Keeping spacing along the verified home mid route,Keeping spacing along the verified home mid route,16.9
+farming,Attempting a last hit,Attempting a last hit,16.8
+paused,Closing the previous shop before resuming,Closing the previous shop before resuming,16.4
+shopping,Buying Sapphire Crystal,Buying Sapphire Crystal,16.4
+farming,Attacking the visible wave,Attacking the visible wave,15.9
+farming,Conservative Q shove at current cluster while opponent is unverified,Conservative Q shove at current cluster while opponent is unverified,15.8
+retreating,Returning along the established mid corridor,Returning along the established mid corridor,15.5
+recalling,Holding rear position for sustained recall clearance,Holding rear position for sustained recall clearance,15.1
+paused,Waiting for verified capture calibration,Waiting for verified capture calibration,14.4
+spacing,Holding fresh stable spacing; ready to reattack a following opponent,Holding fresh stable spacing; ready to reattack a following opponent,10.6
+recalling,Recalling to restore resources,Recalling to restore resources,10.0
+paused,Shop window not verified,Shop window not verified,9.8
+walking_mid,Advancing along the established mid corridor,Advancing along the established mid corridor,8.4
+spacing,Visible threat withdrew; ending combat retreat,Visible threat withdrew; ending combat retreat,8.3
+shopping,Buying Glowing Mote,Buying Glowing Mote,8.1
+recalling,Low resources; recalling,Low resources; recalling,8.0
+retreating,Shielding and retreating,Shielding and retreating,7.7
+stuck,Observing recovery progress,Observing recovery progress,6.4
+paused,Acknowledging the verified private-game idle notice,Acknowledging the verified private-game idle notice,5.9
+paused,Bring the Mac League game to the foreground,Bring the Mac League game to the foreground,4.7

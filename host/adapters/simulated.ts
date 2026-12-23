@@ -1,10 +1,10 @@
-import type { LeagueObservation, Session } from "../../shared/protocol";
-import type { LeagueAdapter } from "./types";
-/** A separate host-side simulator; no browser timer controls League state. */
-export class SimulatedLeagueAdapter implements LeagueAdapter {
+import type { SimulatorObservation, Session } from "../../shared/protocol";
+import type { MatchAdapter } from "./types";
+/** Host-side match simulator. The browser only displays its state; it never drives it. */
+export class SimulatedMatchAdapter implements MatchAdapter {
   readonly mode = "demo" as const;
   connected = true;
-  vexAvailable = true;
+  opponentAvailable = true;
   startCount = 0;
   sameTeam = false;
   unexpectedPlayer = false;
@@ -35,7 +35,7 @@ export class SimulatedLeagueAdapter implements LeagueAdapter {
     this.preparedAt = 0;
     this.completed = false;
   }
-  async observe(session?: Session): Promise<LeagueObservation> {
+  async observe(session?: Session): Promise<SimulatorObservation> {
     const age = this.startedAt === undefined ? -1 : this.now() - this.startedAt;
     const phase =
       age < 0
@@ -52,7 +52,7 @@ export class SimulatedLeagueAdapter implements LeagueAdapter {
     const participants = session
       ? [
           {
-            riotId: "Vex Host#101",
+            name: "Bot Host",
             id: "demo-host",
             team: 200,
             champion: session.setup.opponent,
@@ -60,9 +60,9 @@ export class SimulatedLeagueAdapter implements LeagueAdapter {
           ...(this.joined
             ? [
                 {
-                  riotId: this.unexpectedPlayer
-                    ? "Unexpected#101"
-                    : session.playerRiotId,
+                  name: this.unexpectedPlayer
+                    ? "Unexpected player"
+                    : session.playerName,
                   id: "demo-player",
                   team: this.sameTeam ? 200 : 100,
                   champion: session.setup.player,
@@ -73,9 +73,9 @@ export class SimulatedLeagueAdapter implements LeagueAdapter {
       : [];
     return {
       connected: this.connected,
-      vexAvailable: this.vexAvailable,
+      opponentAvailable: this.opponentAvailable,
       idle: age < 0 || phase === "EndOfGame",
-      hostRiotId: "Vex Host#101",
+      hostName: "Bot Host",
       phase,
       ...(session && this.now() - this.preparedAt >= 1000
         ? {
@@ -83,27 +83,12 @@ export class SimulatedLeagueAdapter implements LeagueAdapter {
               name: session.lobby.name,
               custom: true,
               mapId: 11,
-              configuration: {
-                queueId: 3100,
-                gameMode: "CLASSIC",
-                teamSize: 1,
-                spectatorPolicy: "LobbyAllowed",
-              },
               participants,
             },
           }
         : {}),
       selectedChampions: participants,
-      capabilities: {
-        observe: true,
-        createLobby: true,
-        startLobby: true,
-        championSelect: true,
-        combatAI: false,
-      },
-      ...(!this.connected
-        ? { error: "Simulated League connection lost." }
-        : {}),
+      ...(!this.connected ? { error: "Simulator connection lost." } : {}),
     };
   }
 }

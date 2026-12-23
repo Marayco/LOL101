@@ -20,21 +20,15 @@ export type PracticeSetup = Setup;
 export const defaultSetup: PracticeSetup = {
   lane: "Mid",
   player: "Ahri",
-  opponent: "Vex",
+  opponent: "Zed",
   rank: "Iron",
 };
 export const champion = (id: string) =>
   champions.find((c) => c.id === id) ?? champions[0];
 export function readSetup(): PracticeSetup {
   try {
-    const current = localStorage.getItem("101-setup-v2");
-    const old = JSON.parse(
-      current ?? localStorage.getItem("101-setup") ?? "null",
-    );
-    const candidate = old && {
-      lane: old.lane,
-      player: old.player,
-      opponent: current ? old.opponent : "Vex",
+    const candidate = {
+      ...JSON.parse(localStorage.getItem("101-setup") ?? "null"),
       rank: "Iron",
     };
     const parsed = setupSchema.safeParse(candidate);

@@ -25,6 +25,33 @@ export function writePrivate(path: string, data: unknown) {
   writeFileSync(temp, JSON.stringify(data, null, 2), { mode: 0o600 });
   renameSync(temp, path);
 }
+/** Git for Windows ships OpenSSL but does not put it on PATH. */
+function runOpenssl(args: string[]) {
+  const programs = [
+    "openssl",
+    ...(process.platform === "win32"
+      ? ["usr", "mingw64"].map((dir) =>
+          join(
+            process.env.ProgramFiles ?? "C:\\Program Files",
+            "Git",
+            dir,
+            "bin",
+            "openssl.exe",
+          ),
+        )
+      : []),
+  ];
+  for (const program of programs)
+    try {
+      execFileSync(program, args, { stdio: "ignore" });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  throw new Error(
+    "OpenSSL was not found. Install it and make sure `openssl` is on PATH.",
+  );
+}
 export function setupHost(rotate = false): HostConfig {
   const dir = join(localRoot, "host");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -40,28 +67,24 @@ export function setupHost(rotate = false): HostConfig {
   ];
   const certFile = join(dir, "host.pem"),
     keyFile = join(dir, "host-key.pem");
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-sha256",
-      "-days",
-      "365",
-      "-subj",
-      "/CN=101 Bot Host",
-      "-addext",
-      `subjectAltName=DNS:localhost,${[...new Set(addresses)].map((ip) => "IP:" + ip).join(",")}`,
-      "-keyout",
-      keyFile,
-      "-out",
-      certFile,
-    ],
-    { stdio: "ignore" },
-  );
+  runOpenssl([
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-sha256",
+    "-days",
+    "365",
+    "-subj",
+    "/CN=101 Bot Host",
+    "-addext",
+    `subjectAltName=DNS:localhost,${[...new Set(addresses)].map((ip) => "IP:" + ip).join(",")}`,
+    "-keyout",
+    keyFile,
+    "-out",
+    certFile,
+  ]);
   const config = {
     hostId: randomUUID(),
     playerToken: randomBytes(32).toString("hex"),

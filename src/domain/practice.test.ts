@@ -11,17 +11,16 @@ const s = (): Session => ({
   id: crypto.randomUUID(),
   requestId: crypto.randomUUID(),
   setup: defaultSetup,
-  playerRiotId: "Player#101",
+  playerName: "Player",
   phase: "awaiting_ready",
   revision: 3,
   createdAt: 1,
   updatedAt: 1,
   elapsed: 0,
-  lobby: { name: "101-test", password: "test" },
+  lobby: { name: "101-test" },
   participants: [],
   playerReady: false,
   hostReady: true,
-  privateConfirmed: true,
   verified: true,
   startIssued: false,
   message: "Ready",
@@ -41,18 +40,11 @@ function fixture(session?: Session) {
       available: true,
       recoveryRequired: false,
       revision: 3,
-      league: {
+      simulator: {
         connected: true,
-        vexAvailable: true,
+        opponentAvailable: true,
         idle: true,
         phase: "None",
-        capabilities: {
-          observe: true,
-          createLobby: true,
-          startLobby: true,
-          championSelect: true,
-          combatAI: false,
-        },
       },
       session,
     },
@@ -116,8 +108,8 @@ it("returns to setup after cancellation and preserves edits through polling", as
   await controller.refresh();
   expect(controller.getSnapshot().setup.player).toBe("Lux");
 });
-it("repeats a completed setup with a fresh request and produces sample review only in demo mode", async () => {
-  const { controller, connection, transport } = fixture({
+it("repeats a completed setup with a fresh request", async () => {
+  const { controller, transport } = fixture({
     ...s(),
     phase: "completed",
   });
@@ -128,11 +120,6 @@ it("repeats a completed setup with a fresh request and produces sample review on
     "/v1/sessions",
     expect.objectContaining({ setup: defaultSetup }),
   );
-  connection.host!.mode = "live";
-  connection.host!.session = s();
-  connection.host!.session.phase = "completed";
-  await controller.refresh();
-  expect(controller.getSnapshot().result).toBeUndefined();
 });
 
 it("preserves local configuration when an old failed session is observed after startup", async () => {

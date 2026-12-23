@@ -1,24 +1,14 @@
 node_modules/
 __pycache__/
-*.pyc
 dist/
 playwright-report/
 test-results/
-.DS_Store
 *.tsbuildinfo
-.101/
-desktop-dist/
-release/
 *.log
+.DS_Store
+
+# Local certificates, pairing codes and session journals
+.101/
+
 .env
 .env.*
-!.env.example
-.commandcode/
-# Raw/account-sensitive diagnostic bundles remain local.
-docs/test-reports/*.zip
-# Local test exports must never enter the repository.
-LOL101-Test-Results/
-LOL101-*.zip
-
-# Verification evidence is imported intentionally, never bundled or committed.
-public/verification/

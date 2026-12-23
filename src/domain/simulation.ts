@@ -1,10 +1,3 @@
-import type { PracticeSetup, Rank } from "./catalog";
-export interface Opponent {
-  name: string;
-  champion: string;
-  rank: Rank;
-  simulated: true;
-}
 export interface Moment {
   time: string;
   kind: "adjust" | "keep";
@@ -16,57 +9,11 @@ export interface Moment {
 }
 export interface DemoResult {
   demo: true;
-  completed: boolean;
   elapsed: number;
   cs: number;
   csTarget: number;
-  trades: string;
-  recall: string;
   moments: Moment[];
 }
-export interface QueueAdapter {
-  search(setup: PracticeSetup, signal: AbortSignal): Promise<Opponent>;
-}
-export interface OpponentAdapter {
-  create(setup: PracticeSetup): Opponent;
-}
-export interface SessionAdapter {
-  duration: number;
-  summarize(
-    setup: PracticeSetup,
-    elapsed: number,
-    completed: boolean,
-  ): DemoResult;
-}
-export const DEMO_TIMINGS = { queue: 5500, ready: 15000, loading: 3000 };
-const delay = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    if (signal.aborted)
-      return reject(new DOMException("Aborted", "AbortError"));
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new DOMException("Aborted", "AbortError"));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-export const simulatedOpponent: OpponentAdapter = {
-  create: (s) => ({
-    name: "Sparring partner",
-    champion: s.opponent,
-    rank: s.rank,
-    simulated: true,
-  }),
-};
-export const simulatedQueue: QueueAdapter = {
-  async search(s, signal) {
-    await delay(DEMO_TIMINGS.queue, signal);
-    return simulatedOpponent.create(s);
-  },
-};
 const examples: Moment[] = [
   {
     time: "03:20",
@@ -91,18 +38,11 @@ const examples: Moment[] = [
     drill: "Repeat one slow-push, crash, recall sequence.",
   },
 ];
-export const simulatedSession: SessionAdapter = {
-  duration: 600,
-  summarize(_setup, elapsed, completed) {
-    return {
-      demo: true,
-      completed,
-      elapsed,
-      cs: 67,
-      csTarget: 70,
-      trades: "4 / 6",
-      recall: "1 clean reset",
-      moments: examples,
-    };
-  },
-};
+/** Fixed sample numbers. Nothing here is measured from a session. */
+export const sampleReview = (elapsed: number): DemoResult => ({
+  demo: true,
+  elapsed,
+  cs: 67,
+  csTarget: 70,
+  moments: examples,
+});

@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["host", "scripts", "shared", "desktop/**/*.ts"]
+  "include": ["host", "scripts", "shared"]
 }

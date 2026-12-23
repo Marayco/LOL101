@@ -1,23 +1,17 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { readSetup } from "./catalog";
+import { defaultSetup, readSetup } from "./catalog";
+const stored = (value: string | null) =>
+  vi.stubGlobal("localStorage", { getItem: () => value });
 afterEach(() => vi.unstubAllGlobals());
-it("preserves previous lane and champion choices while removing retired setup fields", () => {
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) =>
-      key === "101-setup-v2"
-        ? null
-        : JSON.stringify({
-            lane: "Mid",
-            player: "Lux",
-            opponent: "Yasuo",
-            difficulty: "Intense",
-            focus: "waves",
-          }),
-  });
-  expect(readSetup()).toEqual({
-    lane: "Mid",
-    player: "Lux",
-    opponent: "Vex",
-    rank: "Iron",
-  });
+it("restores a saved setup and always uses the Iron preset", () => {
+  const saved = { lane: "Top", player: "Lux", opponent: "Yasuo", rank: "Gold" };
+  stored(JSON.stringify(saved));
+  expect(readSetup()).toEqual({ ...saved, rank: "Iron" });
 });
+it.each([null, "not json", '{"lane":"Jungle"}', '{"player":"Nobody"}'])(
+  "falls back to the default setup for %s",
+  (value) => {
+    stored(value);
+    expect(readSetup()).toEqual(defaultSetup);
+  },
+);

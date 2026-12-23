@@ -133,7 +133,7 @@ test("cancel preparation, expire readiness on host clock and start a fresh reque
     page.getByRole("button", { name: "Request session", exact: true }),
   ).toBeEnabled();
 });
-test("Mac Bot Host controls are separate and a disconnect cannot silently start a match", async ({
+test("Bot Host controls are separate and a disconnect cannot silently start a match", async ({
   page,
   request,
   context,
@@ -144,20 +144,14 @@ test("Mac Bot Host controls are separate and a disconnect cannot silently start 
     operator.getByRole("heading", { name: "Bot Host.", exact: true }),
   ).toBeVisible();
   await lobby(page);
-  await operator
-    .getByRole("button", { name: "Disconnect League (demo)" })
-    .click();
+  await operator.getByRole("button", { name: "Disconnect simulator" }).click();
   await expect(
-    page
-      .getByRole("status")
-      .filter({ hasText: "Simulated League connection lost." }),
+    page.getByRole("status").filter({ hasText: "Simulator connection lost." }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Request session", exact: true }),
   ).toBeDisabled();
-  await operator
-    .getByRole("button", { name: "Reconnect League (demo)" })
-    .click();
+  await operator.getByRole("button", { name: "Reconnect simulator" }).click();
   await expect(
     page.getByRole("button", { name: "Request session", exact: true }),
   ).toBeEnabled();
@@ -173,19 +167,9 @@ test("Mac Bot Host controls are separate and a disconnect cannot silently start 
 test("lane and Iron preset share one setup; future ranks stay disabled", async ({
   page,
 }) => {
-  await expect(page.getByRole("tab")).toHaveCount(0);
-  await expect(page.getByText("Training focus", { exact: true })).toHaveCount(
-    0,
-  );
-  await expect(page.getByText("All in one place", { exact: true })).toHaveCount(
-    0,
-  );
-  await expect(page.getByText("No gank pressure", { exact: true })).toHaveCount(
-    0,
-  );
   await page.getByRole("combobox", { name: "Your lane" }).selectOption("Top");
   await expect(
-    page.getByRole("heading", { name: "Vex", exact: true }),
+    page.getByRole("heading", { name: "Zed", exact: true }),
   ).toBeVisible();
   for (const rank of [
     "Iron",
@@ -216,96 +200,38 @@ test("lane and Iron preset share one setup; future ranks stay disabled", async (
     page.getByRole("button", { name: "Iron", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Change opponent champion" }).click();
+  await page
+    .getByRole("textbox", { name: "Search champions" })
+    .fill("cho'gath");
+  await page
+    .getByRole("button", { name: "Select Cho'Gath", exact: true })
+    .click();
   await expect(
-    page.getByRole("button", { name: "Select Vex", exact: true }),
-  ).toContainText("Host opponent");
-  await expect(
-    page.getByRole("button", { name: "Select Lux", exact: true }),
-  ).toContainText("Demo only");
-  for (const img of await page.locator("img:visible").all())
-    if (
-      await img.evaluate((el) => {
-        const r = el.getBoundingClientRect();
-        return r.top >= 0 && r.bottom <= innerHeight;
-      })
-    )
-      await expect
-        .poll(() =>
-          img.evaluate(
-            (el: HTMLImageElement) => el.complete && el.naturalWidth > 0,
-          ),
-        )
-        .toBe(true);
-  await page.keyboard.press("Escape");
+    page.getByRole("heading", { name: "Cho'Gath", exact: true }),
+  ).toBeVisible();
   await page.screenshot({
     path: "test-results/desktop-setup.png",
     fullPage: true,
   });
 });
-test("live player can select every owned champion, including canonical aliases, across lanes", async ({
+test("champion images load from Data Dragon and fall back to initials", async ({
   page,
-  request,
 }) => {
-  const live = await connection(request);
-  live.host.mode = "live";
-  live.host.session = undefined;
-  live.playerAccount = {
-    phase: "ready",
-    riotId: "Player#101",
-    champions: {
-      phase: "ready",
-      owned: ["Akali", "MonkeyKing", "Chogath"],
-      available: ["Akali", "MonkeyKing", "Chogath", "AurelionSol"],
-    },
-  };
-  live.host.league.champions = {
-    phase: "ready",
-    owned: ["Vex"],
-    available: ["Vex"],
-  };
-  await page.route("**/api/connection", (route) =>
-    route.fulfill({ json: live }),
+  const pixel = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  await page.route("https://ddragon.leagueoflegends.com/**", (route) =>
+    route.request().url().endsWith("/Ahri_0.jpg")
+      ? route.fulfill({ contentType: "image/png", body: pixel })
+      : route.abort(),
   );
   await page.reload();
-  await page.getByRole("button", { name: "Change your champion" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("button", { name: /^Select / })).toHaveCount(3);
-  await expect(
-    page.getByRole("button", { name: "Select Aurelion Sol", exact: true }),
-  ).toHaveCount(0);
-  await page.getByRole("textbox", { name: "Search champions" }).fill("Wukong");
-  await page
-    .getByRole("button", { name: "Select Wukong", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Wukong", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Your lane" })).toHaveValue(
-    "Mid",
-  );
-  await page.getByRole("button", { name: "Change your champion" }).click();
-  await page
-    .getByRole("textbox", { name: "Search champions" })
-    .fill("Cho'Gath");
-  const cho = page.getByRole("button", {
-    name: "Select Cho'Gath",
-    exact: true,
-  });
-  await expect
-    .poll(() =>
-      cho
-        .locator("img")
-        .evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0),
-    )
-    .toBe(true);
-  await page.screenshot({
-    path: "test-results/owned-champions.png",
-    fullPage: true,
-  });
-  await cho.click();
-  await expect(
-    page.getByRole("heading", { name: "Cho'Gath", exact: true }),
-  ).toBeVisible();
+  const card = (side: string) =>
+    page.locator(`.champion-card.${side} .champion-art`);
+  await expect(card("player").locator("img")).toBeVisible();
+  await expect(card("opponent").locator("img")).toHaveCount(0);
+  await expect(card("opponent")).toHaveText("Z");
 });
 test("mobile layout and keyboard dialogs remain usable", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

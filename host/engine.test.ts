@@ -1,19 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
-import { privateLobbyName, HostEngine, type Journal } from "./engine";
-import { SimulatedLeagueAdapter } from "./adapters/simulated";
-import type {
-  Session,
-  SessionRequest,
-  CleanupState,
-  LeagueObservation,
-} from "../shared/protocol";
-import type { LeagueAdapter } from "./adapters/types";
-let now: number, adapter: SimulatedLeagueAdapter, engine: HostEngine;
+import { lobbyName, HostEngine, type Journal } from "./engine";
+import { SimulatedMatchAdapter } from "./adapters/simulated";
+import type { Session, SessionRequest } from "../shared/protocol";
+let now: number, adapter: SimulatedMatchAdapter, engine: HostEngine;
 const request = (): SessionRequest => ({
   requestId: randomUUID(),
-  setup: { lane: "Mid", player: "Ahri", opponent: "Vex", rank: "Iron" },
-  playerRiotId: "Player#101",
+  setup: { lane: "Mid", player: "Ahri", opponent: "Zed", rank: "Iron" },
+  playerName: "Player",
 });
 const cmd = (s: Session) => ({ commandId: randomUUID(), revision: s.revision });
 const current = () => engine.status().session!;
@@ -34,125 +28,26 @@ async function start() {
 }
 beforeEach(async () => {
   now = 100000;
-  adapter = new SimulatedLeagueAdapter(() => now);
+  adapter = new SimulatedMatchAdapter(() => now);
   engine = new HostEngine(adapter, "host", undefined, undefined, () => now);
   await engine.tick();
 });
 it("rejects unimplemented ranks before preparing any lobby", async () => {
-  const prepare = vi.spyOn(adapter,"prepare");
-  for(const rank of ["Bronze","Gold","Challenger"] as const) {
-    await expect(engine.request({...request(),setup:{...request().setup,rank}})).rejects.toMatchObject({code:"IRON_ONLY"});
+  const prepare = vi.spyOn(adapter, "prepare");
+  for (const rank of ["Bronze", "Gold", "Challenger"] as const) {
+    await expect(
+      engine.request({ ...request(), setup: { ...request().setup, rank } }),
+    ).rejects.toMatchObject({ code: "IRON_ONLY" });
   }
   expect(prepare).not.toHaveBeenCalled();
   expect(engine.status().session).toBeUndefined();
-});
-it("holds new requests until both computers leave, then automatically releases recovery without a Mac click", async () => {
-  const observation: LeagueObservation = {
-    connected: true,
-    idle: true,
-    phase: "None",
-    vexAvailable: true,
-    hostRiotId: "Host#101",
-    capabilities: {
-      observe: true,
-      createLobby: true,
-      startLobby: true,
-      championSelect: true,
-      combatAI: false,
-    },
-  };
-  const cleanup = vi.fn(async (): Promise<CleanupState> => ({ phase: "left" }));
-  const live: LeagueAdapter = {
-    mode: "live",
-    observe: async () => observation,
-    prepare: async () => {},
-    start: async () => {},
-    cancel: async () => {},
-    cleanup,
-  };
-  const e = new HostEngine(live, "host");
-  await e.tick();
-  const s = await e.request(request());
-  const cancel = cmd(s);
-  await Promise.all([
-    e.command(s.id, "cancel", cancel),
-    e.command(s.id, "cancel", cancel),
-  ]);
-  expect(cleanup).toHaveBeenCalledOnce();
-  expect(e.status()).toMatchObject({
-    ready: false,
-    recoveryRequired: true,
-    session: {
-      cleanup: { host: { phase: "left" }, player: { phase: "pending" } },
-    },
-  });
-  await expect(e.request(request())).rejects.toMatchObject({
-    code: "HOST_NOT_READY",
-  });
-  await e.reportPlayerCleanup(s.id, {
-    phase: "pending",
-    code: "CLEANUP_OFFLINE",
-  });
-  await e.tick();
-  expect(e.status().ready).toBe(false);
-  await e.reportPlayerCleanup(s.id, { phase: "left" });
-  expect(e.status()).toMatchObject({ ready: true, recoveryRequired: false });
-  const next = await e.request(request());
-  expect(next.id).not.toBe(s.id);
-  await expect(
-    e.reportPlayerCleanup(s.id, { phase: "left" }),
-  ).rejects.toMatchObject({ code: "CLEANUP_CONTEXT" });
-});
-it("resumes failed-session cleanup after restart and keeps retrying an unavailable Mac safely", async () => {
-  const cleanup = vi.fn(async (): Promise<CleanupState> => ({
-    phase: "pending",
-    code: "CLEANUP_OFFLINE",
-  }));
-  const live: LeagueAdapter = {
-    mode: "live",
-    observe: async () => ({
-      connected: true,
-      idle: true,
-      phase: "None",
-      vexAvailable: true,
-      hostRiotId: "Host#101",
-      capabilities: {
-        observe: true,
-        createLobby: true,
-        startLobby: true,
-        championSelect: true,
-        combatAI: false,
-      },
-    }),
-    prepare: async () => {},
-    start: async () => {},
-    cancel: async () => {},
-    cleanup,
-  };
-  const e = new HostEngine(live, "host");
-  await e.tick();
-  const s = await e.request(request());
-  await e.command(s.id, "cancel", cmd(s));
-  const restarted = new HostEngine(live, "host", undefined, {
-    sessions: [e.status().session!],
-    available: true,
-    recoveryRequired: true,
-  });
-  await restarted.tick();
-  expect(cleanup).toHaveBeenCalledTimes(2);
-  cleanup.mockResolvedValue({ phase: "left" });
-  await restarted.reportPlayerCleanup(s.id, { phase: "left" });
-  expect(restarted.status()).toMatchObject({
-    ready: true,
-    recoveryRequired: false,
-  });
 });
 it("deduplicates concurrent requests, rejects changed payload and blocks a second active session", async () => {
   const r = request();
   const [a, b] = await Promise.all([engine.request(r), engine.request(r)]);
   expect(a.id).toBe(b.id);
   await expect(
-    engine.request({ ...r, playerRiotId: "Other#1" }),
+    engine.request({ ...r, playerName: "Other" }),
   ).rejects.toMatchObject({ code: "ID_CONFLICT" });
   await expect(engine.request(request())).rejects.toMatchObject({
     code: "HOST_NOT_READY",
@@ -255,7 +150,7 @@ it.each(["requested", "in_game"] as const)(
     expect(next.id).not.toBe(s.id);
   },
 );
-it("fails on League disconnect, reconnects without replaying the request", async () => {
+it("fails when the simulator disconnects and reconnects without replaying the request", async () => {
   await readyRoom();
   const id = current().id;
   adapter.connected = false;
@@ -341,47 +236,29 @@ it("times out an uncompleted start without retrying", async () => {
   expect(engine.status().recoveryRequired).toBe(true);
   expect(adapter.startCount).toBe(1);
 });
-it("blocks unsupported live opponents, configures Mid automatically and accepts one readiness action", async () => {
-  const simObserve = adapter.observe.bind(adapter);
-  const live = {
-    mode: "live" as const,
-    observe: simObserve,
-    prepare: adapter.prepare.bind(adapter),
-    start: adapter.start.bind(adapter),
-    cancel: adapter.cancel.bind(adapter),
-  };
-  engine = new HostEngine(live, "host", undefined, undefined, () => now);
-  await engine.tick();
-  await engine.operatorAvailability(true);
+it("rejects a player using the host's name and a lane that was not requested", async () => {
   await expect(
-    engine.request({
-      ...request(),
-      setup: { ...request().setup, opponent: "Lux" },
-    }),
-  ).rejects.toMatchObject({ code: "DEMO_ONLY" });
-  await expect(
-    engine.request({ ...request(), playerRiotId: "Player" }),
-  ).rejects.toMatchObject({ code: "PLAYER_ID_REQUIRED" });
-  await expect(
-    engine.request({ ...request(), playerRiotId: "Vex Host#101" }),
-  ).rejects.toMatchObject({ code: "SAME_ACCOUNT" });
-  await engine.request(request());
-  await engine.tick();
-  now += 1100;
-  await engine.command(current().id, "private_lobby", cmd(current()), true);
-  await engine.tick();
-  adapter.demoJoin();
-  await engine.tick();
-  await engine.tick();
-  expect(current().hostReady).toBe(true);
-  expect(current().confirmedLane).toBe("Mid");
+    engine.request({ ...request(), playerName: "Bot Host" }),
+  ).rejects.toMatchObject({ code: "SAME_NAME" });
+  await readyRoom();
   await expect(
     engine.command(current().id, "lane", { ...cmd(current()), lane: "Top" }),
   ).rejects.toMatchObject({ code: "LANE_REQUIRED" });
+  await engine.command(current().id, "lane", {
+    ...cmd(current()),
+    lane: "Mid",
+  });
+  expect(current().confirmedLane).toBe("Mid");
+});
+it("clears readiness when the operator pauses the host", async () => {
+  await readyRoom();
   await engine.command(current().id, "ready", cmd(current()));
-  expect(current().phase).toBe("starting");
-  await engine.tick();
-  expect(adapter.startCount).toBe(1);
+  await engine.operatorAvailability(false);
+  expect(current()).toMatchObject({
+    phase: "awaiting_ready",
+    playerReady: false,
+  });
+  expect(adapter.startCount).toBe(0);
 });
 it("rejects a changed or non-custom map before any start", async () => {
   await readyRoom();
@@ -396,28 +273,6 @@ it("rejects a changed or non-custom map before any start", async () => {
   expect(current().phase).toBe("failed");
   expect(adapter.startCount).toBe(0);
 });
-it("fails and recovery-locks a rejected automatic champion setup without another match start", async () => {
-  const pregame = vi.fn(async () => ({
-    phase: "error" as const,
-    champion: "Vex" as const,
-    errorCode: "RUNES_REJECTED",
-    error: "Rune pages full.",
-  }));
-  (adapter as any).prepareChampion = pregame;
-  await start();
-  await engine.tick();
-  expect(current().phase).toBe("champion_select");
-  await engine.tick();
-  expect(current()).toMatchObject({
-    phase: "failed",
-    errorCode: "RUNES_REJECTED",
-  });
-  expect(engine.status().recoveryRequired).toBe(true);
-  await engine.tick();
-  expect(adapter.startCount).toBe(1);
-  expect(pregame).toHaveBeenCalledOnce();
-});
-
 it("clears Player readiness on disconnect before a start and requires a fresh confirmation", async () => {
   await readyRoom();
   await engine.command(current().id, "ready", cmd(current()));
@@ -446,15 +301,15 @@ it("locks a Player disconnect after a start intent and never starts again on rec
   expect(current().phase).toBe("failed");
 });
 
-it("generates repeatable private lobby names without numeric request fragments", () => {
-  expect(privateLobbyName("9a964543-0000-4000-8000-000000000000")).toBe(
+it("generates repeatable letters-only lobby names", () => {
+  expect(lobbyName("9a964543-0000-4000-8000-000000000000")).toBe(
     "101-Practice-DEDAEFED",
   );
   for (let i = 0; i < 200; i++) {
     const id = crypto.randomUUID();
-    const name = privateLobbyName(id);
+    const name = lobbyName(id);
     expect(name).toMatch(/^101-Practice-[A-F]{8}$/);
-    expect(privateLobbyName(id)).toBe(name);
+    expect(lobbyName(id)).toBe(name);
     expect(name.length).toBeLessThanOrEqual(24);
   }
 });
